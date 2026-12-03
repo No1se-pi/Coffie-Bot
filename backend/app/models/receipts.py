@@ -51,11 +51,18 @@ class ReceiptRiskSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class Receipt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "receipts"
+    loyalty_operation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("loyalty_operations.id"), unique=True
+    )
     __table_args__ = (
         UniqueConstraint("created_by_staff_id", "idempotency_key", name="staff_idempotency"),
         UniqueConstraint("source", "external_id", name="source_external_id"),
         CheckConstraint("amount_minor > 0", name="positive_amount"),
         CheckConstraint("current_revision >= 1", name="positive_revision"),
+        CheckConstraint(
+            "NOT is_draft OR (image_media_id IS NULL AND loyalty_operation_id IS NULL)",
+            name="draft_state",
+        ),
         CheckConstraint(
             "(status = 'cancelled' AND cancelled_at IS NOT NULL) OR "
             "(status = 'active' AND cancelled_at IS NULL)",
@@ -73,6 +80,10 @@ class Receipt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     image_media_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("media_files.id", ondelete="RESTRICT")
     )
+    is_draft: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    draft_location_id: Mapped[UUID | None] = mapped_column(ForeignKey("locations.id"))
     source: Mapped[ReceiptSource] = mapped_column(
         enum_type(ReceiptSource, name="receipt_source", length=16), nullable=False
     )

@@ -37,6 +37,8 @@ class VenuePublicListResponse(ApiSchema):
 
 
 class VenueAdminResponse(VenuePublicResponse):
+    redemption_percent_override: int | None = None
+    online_orders_enabled: bool = True
     logo_media_id: UUID | None
     active: bool
     archived_at: datetime | None
@@ -50,6 +52,8 @@ class VenueAdminListResponse(ApiSchema):
 
 
 class VenueCreate(ApiSchema):
+    redemption_percent_override: int | None = Field(default=None, ge=0, le=100)
+    online_orders_enabled: bool = True
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
     name: str = Field(min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=4_000)
@@ -78,6 +82,8 @@ class VenueCreate(ApiSchema):
 
 
 class VenueUpdate(ApiSchema):
+    redemption_percent_override: int | None = Field(default=None, ge=0, le=100)
+    online_orders_enabled: bool | None = None
     slug: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=4_000)
@@ -108,7 +114,7 @@ class VenueUpdate(ApiSchema):
     def validate_patch(self) -> Self:
         if not self.model_fields_set:
             raise ValueError("at least one Venue field is required")
-        required = {"slug", "name", "active", "sort_order"}
+        required = {"slug", "name", "active", "sort_order", "online_orders_enabled"}
         invalid_nulls = sorted(
             field
             for field in required
@@ -145,6 +151,8 @@ def venue_admin_response(item: Venue) -> VenueAdminResponse:
         **public.model_dump(),
         logo_media_id=item.logo_media_id,
         active=item.is_active,
+        redemption_percent_override=item.redemption_percent_override,
+        online_orders_enabled=item.online_orders_enabled,
         archived_at=item.archived_at,
     )
 

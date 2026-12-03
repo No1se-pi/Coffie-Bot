@@ -446,6 +446,12 @@ class IdentityRepository:
             .values(revoked_at=now, revoke_reason="user_logout")
         )
 
+    async def dismiss_phone_qr_reminder(self, user_id: UUID) -> None:
+        async with self.transaction():
+            user = await self._session.get(User, user_id, with_for_update=True)
+            if user is not None:
+                user.phone_qr_reminder_pending = False
+
     async def get_card_view(self, user_id: UUID) -> CardViewRecord | None:
         statement = (
             select(User, UserCard, UserLoyaltyState, LoyaltySettings)

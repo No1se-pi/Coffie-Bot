@@ -1156,6 +1156,7 @@ class LoyaltyService:
         )
         result = _calculate_redemption(
             context,
+            venue=scope.venue,
             purchase_amount_minor=purchase_amount_minor,
             requested_points=requested_points,
             current_balance_points=available,
@@ -1210,6 +1211,7 @@ class LoyaltyService:
             )
             result = _calculate_redemption(
                 context,
+                venue=scope.venue,
                 purchase_amount_minor=purchase_amount_minor,
                 requested_points=requested_points,
                 current_balance_points=available,
@@ -2934,12 +2936,15 @@ def _calculate_venue_accrual(
     )
 
 
-def _redemption_policy(settings: LoyaltySettings) -> RedemptionPolicy:
+def _redemption_policy(settings: LoyaltySettings, venue: Venue | None) -> RedemptionPolicy:
+    override = venue.redemption_percent_override if venue is not None else None
     return RedemptionPolicy(
-        enabled=settings.points_enabled,
+        enabled=settings.points_enabled and (venue is None or venue.loyalty_points_enabled),
         redemption_minor_units_per_point=settings.redemption_minor_units_per_point,
         minimum_redemption_points=settings.minimum_redemption_points,
-        maximum_redemption_percent=settings.maximum_redemption_percent,
+        maximum_redemption_percent=settings.maximum_redemption_percent
+        if override is None
+        else override,
         maximum_purchase_minor=settings.maximum_purchase_minor,
     )
 
@@ -2950,10 +2955,11 @@ def _calculate_redemption(
     purchase_amount_minor: int,
     requested_points: int,
     current_balance_points: int | None = None,
+    venue: Venue | None = None,
 ) -> RedemptionResult:
     try:
         return calculate_redemption(
-            _redemption_policy(context.settings),
+            _redemption_policy(context.settings, venue),
             purchase_amount_minor=purchase_amount_minor,
             requested_points=requested_points,
             current_balance_points=(

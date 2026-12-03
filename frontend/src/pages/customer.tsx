@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import { Link, useParams } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { coffeeApi, createIdempotencyKey } from "../api/client";
@@ -9,7 +15,9 @@ import type {
   PassTemplate,
   PointsMenuPurchase,
   Reward,
+  StaffBenefits,
 } from "../api/types";
+import { AuthContext } from "../auth/AuthContext";
 import { useResource } from "../hooks/useResource";
 import { formatDate, formatDateTime, formatMoney } from "../utils/format";
 import { useVenueSelection } from "../components/VenueSelector";
@@ -38,6 +46,25 @@ export function getTimeGreeting(date = new Date()): string {
 
 export function HomePage() {
   const resource = useResource(coffeeApi.getHome);
+  const [newsIndex, setNewsIndex] = useState(0);
+  const [reminderError, setReminderError] = useState<Error | null>(null);
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const dismissReminder = async () => {
+    setReminderBusy(true);
+    setReminderError(null);
+    try {
+      await coffeeApi.dismissPhoneQrReminder();
+      await resource.reload();
+    } catch (reason) {
+      setReminderError(
+        reason instanceof Error
+          ? reason
+          : new Error("Не удалось закрыть напоминание"),
+      );
+    } finally {
+      setReminderBusy(false);
+    }
+  };
   const venueResource = useResource(coffeeApi.getVenues);
   const venueSelection = useVenueSelection(venueResource.data?.items ?? null);
   const greeting = getTimeGreeting();
@@ -54,6 +81,28 @@ export function HomePage() {
       }
     >
       {resource.loading && <Loader />}
+      {resource.data?.card.phone_qr_reminder && (
+        <Panel>
+          <h2>Телефон и QR-карта</h2>
+          <p>{resource.data.card.phone_qr_reminder}</p>
+          <div className="action-row">
+            <Link to="/profile" className="button button--primary">
+              Открыть профиль
+            </Link>
+            <Link to="/card" className="button button--secondary">
+              Открыть QR-карту
+            </Link>
+            <Button
+              variant="ghost"
+              disabled={reminderBusy}
+              onClick={() => void dismissReminder()}
+            >
+              Понятно
+            </Button>
+          </div>
+          {reminderError && <ErrorState error={reminderError} compact />}
+        </Panel>
+      )}
       {resource.error && (
         <ErrorState error={resource.error} onRetry={resource.reload} />
       )}
@@ -145,21 +194,58 @@ export function HomePage() {
 
           <section>
             <div className="section-heading">
-              <h2>Активные акции</h2>
+              <h2>Новости и акции</h2>
               <Link to="/more">Смотреть все</Link>
             </div>
             {resource.data.promotions.length ||
             (resource.data.subscription_products?.length ?? 0) ? (
-              <div className="horizontal-cards">
+              <div
+                className="horizontal-cards"
+                onScroll={(event) => {
+                  const list = event.currentTarget;
+                  const left = list.getBoundingClientRect().left;
+                  const cards = Array.from(list.children);
+                  const index = cards.findIndex(
+                    (card) =>
+                      card.getBoundingClientRect().right >
+                      left + card.getBoundingClientRect().width / 2,
+                  );
+                  if (index >= 0) setNewsIndex(index);
+                }}
+              >
                 {resource.data.promotions.map((promotion) => (
                   <article className="promo-card" key={promotion.id}>
                     {promotion.image_url && (
                       <img src={promotion.image_url} alt="" />
                     )}
                     <div className="promo-card__body">
-                      <Badge tone="accent">Акция</Badge>
+                      <Badge tone="accent">
+                        {promotion.material_type === "news"
+                          ? "Новость"
+                          : promotion.material_type === "greeting"
+                            ? "Поздравление"
+                            : promotion.pricing_enabled
+                              ? "Спецпредложение"
+                              : "Акция"}
+                      </Badge>
                       <h3>{promotion.title}</h3>
-                      <p>{promotion.text}</p>
+                      {promotion.text.length > 160 && (
+                        <p>{promotion.text.slice(0, 157).trimEnd()}…</p>
+                      )}
+                      <details>
+                        <summary>Подробнее</summary>
+                        <p>{promotion.text}</p>
+                        {promotion.button_url &&
+                          /^https?:\/\//i.test(promotion.button_url) && (
+                            <a
+                              href={promotion.button_url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {promotion.button_label || "Открыть ссылку"}
+                            </a>
+                          )}
+                      </details>
                     </div>
                   </article>
                 ))}
@@ -192,9 +278,23 @@ export function HomePage() {
               </div>
             ) : (
               <EmptyState
-                title="Акций пока нет"
+                title="Новостей и акций пока нет"
                 text="Мы сообщим, когда появится что-то вкусное."
               />
+            )}
+            {resource.data.promotions.length +
+              (resource.data.subscription_products?.length ?? 0) >
+              1 && (
+              <p className="muted" aria-label="Позиция в карусели">
+                {Math.min(
+                  newsIndex + 1,
+                  resource.data.promotions.length +
+                    (resource.data.subscription_products?.length ?? 0),
+                )}{" "}
+                /{" "}
+                {resource.data.promotions.length +
+                  (resource.data.subscription_products?.length ?? 0)}
+              </p>
             )}
           </section>
 
@@ -619,6 +719,23 @@ export function VenueDetailPage() {
 }
 
 export function MenuPage() {
+  const actor = useContext(AuthContext)?.actor;
+  const employee = actor && ["staff", "admin", "owner"].includes(actor.role);
+  const benefits = useResource(
+    () =>
+      employee
+        ? coffeeApi.getStaffBenefits()
+        : Promise.resolve<StaffBenefits>({
+            enabled: false,
+            monthly_points: 3000,
+            all_items: true,
+            item_ids: [],
+            balance_points: 0,
+            expires_at: null,
+          }),
+    [actor?.role],
+  );
+  const [benefitMode, setBenefitMode] = useState(false);
   const venues = useResource(coffeeApi.getVenues);
   const venueSelection = useVenueSelection(venues.data?.items ?? null);
   const resource = useResource(
@@ -682,6 +799,7 @@ export function MenuPage() {
     };
   }, [buying, purchase, configuring, purchasing]);
   const startConfiguration = (item: MenuItem) => {
+    setBenefitMode(false);
     if (!item.modifier_groups?.length) {
       cart.add(item, []);
       return;
@@ -690,7 +808,7 @@ export function MenuPage() {
     setConfigurationError(null);
     setConfiguring(item);
   };
-  const addConfiguredItem = () => {
+  const addConfiguredItem = async () => {
     if (!configuring) return;
     for (const group of configuring.modifier_groups ?? []) {
       const selected = group.options.reduce(
@@ -714,6 +832,33 @@ export function MenuPage() {
           price: option.price_delta_minor,
         })),
     );
+    if (benefitMode) {
+      setPurchasing(true);
+      setConfigurationError(null);
+      try {
+        setPurchase(
+          await coffeeApi.purchaseStaffBenefit(
+            configuring.id,
+            options.map((option) => ({
+              option_id: option.option_id,
+              quantity: option.quantity,
+            })),
+            purchaseKey,
+          ),
+        );
+        setConfiguring(null);
+        await benefits.reload();
+      } catch (reason) {
+        setConfigurationError(
+          reason instanceof Error
+            ? reason.message
+            : "Не удалось купить за бонусы сотрудника",
+        );
+      } finally {
+        setPurchasing(false);
+      }
+      return;
+    }
     cart.add(configuring, options);
     setConfiguring(null);
   };
@@ -757,6 +902,31 @@ export function MenuPage() {
   };
   return (
     <Page title="Меню" eyebrow="Что приготовим сегодня">
+      {benefits.data?.enabled && (
+        <Panel>
+          <h2>Бонусы сотрудника: {benefits.data.balance_points}</h2>
+          <p>
+            Лимит — {benefits.data.monthly_points} в месяц. 1 бонус = 1 ₽.
+            Остаток сгорает{" "}
+            {benefits.data.expires_at
+              ? formatDate(benefits.data.expires_at)
+              : "в конце месяца"}
+            .
+          </p>
+        </Panel>
+      )}
+      {employee && benefits.data && !benefits.data.enabled && (
+        <p className="muted">
+          {benefits.data.unavailable_reason === "staff_inactive"
+            ? "Доступ сотрудника приостановлен."
+            : benefits.data.unavailable_reason === "policy_disabled"
+              ? "Владелец отключил бонусы сотрудника."
+              : "Бонусы сотрудника не подключены. Настроить их может владелец."}
+        </p>
+      )}
+      {employee && benefits.error && (
+        <ErrorState error={benefits.error} onRetry={benefits.reload} compact />
+      )}
       {venues.data && venues.data.items.length > 0 && (
         <Link className="current-venue" to="/restaurants">
           <span aria-hidden="true">⌖</span>
@@ -899,6 +1069,35 @@ export function MenuPage() {
                     <Button onClick={() => startConfiguration(item)}>
                       В корзину
                     </Button>
+                    {benefits.data?.enabled &&
+                      (benefits.data.all_items ||
+                      benefits.data.item_ids.includes(item.id) ? (
+                        <Button
+                          variant="secondary"
+                          disabled={
+                            benefits.data.balance_points <
+                            Math.ceil(item.price_minor / 100)
+                          }
+                          onClick={() => {
+                            setBenefitMode(true);
+                            setSelectedModifiers({});
+                            setConfigurationError(null);
+                            setPurchaseKey(createIdempotencyKey());
+                            setConfiguring(item);
+                          }}
+                        >
+                          {benefits.data.balance_points === 0
+                            ? "Лимит бонусов исчерпан"
+                            : benefits.data.balance_points <
+                                Math.ceil(item.price_minor / 100)
+                              ? "Недостаточно бонусов сотрудника"
+                              : "За бонусы сотрудника"}
+                        </Button>
+                      ) : (
+                        <small className="muted">
+                          Позиция вне программы сотрудников
+                        </small>
+                      ))}
                     {item.points_price && (
                       <Button
                         className="menu-card__points-button"
@@ -984,10 +1183,23 @@ export function MenuPage() {
               <div className="inline-error">{configurationError}</div>
             )}
             <div className="action-row">
-              <Button variant="secondary" onClick={() => setConfiguring(null)}>
+              <Button
+                variant="secondary"
+                disabled={purchasing}
+                onClick={() => setConfiguring(null)}
+              >
                 Отмена
               </Button>
-              <Button onClick={addConfiguredItem}>Добавить</Button>
+              <Button
+                disabled={purchasing}
+                onClick={() => void addConfiguredItem()}
+              >
+                {purchasing
+                  ? "Покупаем…"
+                  : benefitMode
+                    ? `Купить за ${Math.ceil((configuring.price_minor + (configuring.modifier_groups ?? []).flatMap((group) => group.options).reduce((sum, option) => sum + option.price_delta_minor * (selectedModifiers[option.id] ?? 0), 0)) / 100)} бонусов сотрудника`
+                    : "Добавить"}
+              </Button>
             </div>
           </Panel>
         </div>
@@ -1042,7 +1254,8 @@ export function MenuPage() {
                 <Badge tone="success">Награда готова</Badge>
                 <h2 id="points-purchase-success-title">{purchase.item_name}</h2>
                 <p>
-                  Списано {purchase.points_spent} баллов. Осталось:{" "}
+                  Списано {purchase.points_spent}{" "}
+                  {benefitMode ? "бонусов сотрудника" : "баллов"}. Осталось:{" "}
                   {purchase.balance_after}.
                 </p>
                 <div className="qr-frame">
@@ -1143,36 +1356,6 @@ export function PostPurchasePage() {
     () => coffeeApi.getPostPurchase(operationId),
     [operationId],
   );
-  const [rating, setRating] = useState(5);
-  const [message, setMessage] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (message.trim().length < 3) {
-      setError("Напишите хотя бы несколько слов");
-      return;
-    }
-    setSending(true);
-    setError(null);
-    try {
-      await coffeeApi.submitFeedback({
-        rating,
-        category: "service",
-        message: message.trim(),
-        may_contact: true,
-      });
-      setSent(true);
-      setMessage("");
-    } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Не удалось отправить отзыв",
-      );
-    } finally {
-      setSending(false);
-    }
-  };
   return (
     <Page title="Спасибо за визит" eyebrow="Как всё прошло">
       {resource.loading && <Loader />}
@@ -1230,40 +1413,6 @@ export function PostPurchasePage() {
               />
             )}
           </Panel>
-          <Panel>
-            <h2>Оцените обслуживание</h2>
-            {sent ? (
-              <div className="inline-success">
-                Спасибо! Отзыв передан команде.
-              </div>
-            ) : (
-              <form className="form" onSubmit={(event) => void submit(event)}>
-                <Field label="Оценка">
-                  <select
-                    value={rating}
-                    onChange={(event) => setRating(Number(event.target.value))}
-                  >
-                    <option value={5}>5 — Отлично</option>
-                    <option value={4}>4 — Хорошо</option>
-                    <option value={3}>3 — Нормально</option>
-                    <option value={2}>2 — Плохо</option>
-                    <option value={1}>1 — Очень плохо</option>
-                  </select>
-                </Field>
-                <Field label="Отзыв">
-                  <textarea
-                    rows={3}
-                    value={message}
-                    onChange={(event) => setMessage(event.target.value)}
-                  />
-                </Field>
-                {error && <div className="inline-error">{error}</div>}
-                <Button type="submit" disabled={sending}>
-                  {sending ? "Отправляем…" : "Отправить отзыв"}
-                </Button>
-              </form>
-            )}
-          </Panel>
         </>
       )}
     </Page>
@@ -1273,7 +1422,7 @@ export function PostPurchasePage() {
 export function MorePage() {
   const resource = useResource(coffeeApi.getMore);
   const [rating, setRating] = useState(5);
-  const [category, setCategory] = useState("service");
+  const [category, setCategory] = useState("other");
   const [message, setMessage] = useState("");
   const [mayContact, setMayContact] = useState(true);
   const [sending, setSending] = useState(false);
@@ -1409,7 +1558,6 @@ export function MorePage() {
                   value={category}
                   onChange={(event) => setCategory(event.target.value)}
                 >
-                  <option value="service">Обслуживание</option>
                   <option value="food_and_drinks">Напитки и еда</option>
                   <option value="application">Приложение</option>
                   <option value="loyalty">Программа лояльности</option>

@@ -29,6 +29,7 @@ from app.models.engagement import (
     PassTemplateVenue,
     PassUsage,
     PublicReview,
+    ReviewShift,
 )
 from app.models.loyalty import (
     LoyaltyOperation,
@@ -64,6 +65,7 @@ from app.models.orders import (
 )
 from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag, ReceiptRiskSettings
 from app.models.staff import FeedbackItem, StaffTipProfile
+from app.models.staff_benefits import StaffBenefitGrant, StaffBenefitOperation, StaffBenefitPolicy
 
 __all__ = [
     "AccountMergeLotRoute",
@@ -116,9 +118,13 @@ __all__ = [
     "ReceiptRevision",
     "ReceiptRiskFlag",
     "ReceiptRiskSettings",
+    "ReviewShift",
     "Reward",
     "RewardTemplate",
     "Session",
+    "StaffBenefitGrant",
+    "StaffBenefitOperation",
+    "StaffBenefitPolicy",
     "StaffInvite",
     "StaffMember",
     "StaffPermission",

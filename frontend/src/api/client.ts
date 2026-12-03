@@ -1,4 +1,9 @@
 import type {
+  BroadcastDraft,
+  BroadcastRecord,
+  ReviewShift,
+  ReviewShiftEmployee,
+  StaffBenefits,
   AccrualPreview,
   Actor,
   AdminModifierGroup,
@@ -203,6 +208,23 @@ async function request<T>(
 
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+export async function requestAllPages<T>(
+  path: string,
+  parameters: Record<string, string | number | boolean | undefined> = {},
+): Promise<T[]> {
+  const items: T[] = [];
+  let page = 1;
+  while (true) {
+    const response = await request<ListResponse<T>>(
+      `${path}${queryString({ ...parameters, page, page_size: 100 })}`,
+    );
+    items.push(...response.items);
+    if (response.items.length === 0 || items.length >= response.total)
+      return items;
+    page += 1;
+  }
 }
 
 function queryString(
@@ -688,6 +710,8 @@ export const coffeeApi = {
         }),
   getCard: (): Promise<CardData> =>
     isDemoMode ? demoApi.getCard() : request("/me/card"),
+  dismissPhoneQrReminder: (): Promise<void> =>
+    request("/me/card/phone-qr-reminder-dismissal", { method: "PUT" }),
   getHistory: (type?: string): Promise<ListResponse<HistoryItem>> =>
     isDemoMode
       ? demoApi.getHistory(type)
@@ -787,6 +811,9 @@ export const coffeeApi = {
   getCourierOptions: (): Promise<{ items: CourierOption[] }> =>
     request("/staff/couriers"),
   uploadReceiptMedia: async (file: File): Promise<MediaUpload> => {
+    if (file.size > MAX_MEDIA_BYTES) {
+      throw new Error("Фото чека больше 5 МБ. Выберите файл меньшего размера.");
+    }
     const body = new FormData();
     body.append("upload", file);
     return request<MediaUpload>("/staff/receipts/media", {
@@ -794,12 +821,26 @@ export const coffeeApi = {
       body,
     });
   },
+  getReceiptPhoto: async (mediaId: string): Promise<Blob> => {
+    const token = readToken();
+    const response = await fetch(
+      `${API_BASE}/staff/receipts/media/${encodeURIComponent(mediaId)}`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: "no-store",
+      },
+    );
+    if (!response.ok) throw new Error("Фотография чека недоступна.");
+    return response.blob();
+  },
   createReceipt: (
     payload: {
+      accrual_location_id?: string | null;
+      save_as_draft?: boolean;
       user_id: string;
       venue_id: string;
       amount_minor: number;
-      image_media_id: string;
+      image_media_id: string | null;
       receipt_number: string | null;
       external_id: string | null;
       fiscal_data: Record<string, unknown>;
@@ -821,6 +862,7 @@ export const coffeeApi = {
     id: string,
     payload: {
       image_media_id: string | null;
+      accrue_on_completion?: boolean;
       receipt_number: string | null;
       external_id: string | null;
       fiscal_data: Record<string, unknown>;
@@ -869,6 +911,40 @@ export const coffeeApi = {
             idempotencyKey,
           },
         ),
+  getStaffBenefits: (): Promise<StaffBenefits> =>
+    isDemoMode
+      ? Promise.resolve({
+          enabled: false,
+          monthly_points: 3000,
+          all_items: true,
+          item_ids: [],
+          balance_points: 0,
+          expires_at: null,
+        })
+      : request("/me/staff-benefits"),
+  getAdminStaffBenefits: (staffId: string): Promise<StaffBenefits> =>
+    request(`/admin/staff/${encodeURIComponent(staffId)}/benefits`),
+  updateAdminStaffBenefits: (
+    staffId: string,
+    data: Pick<
+      StaffBenefits,
+      "enabled" | "monthly_points" | "all_items" | "item_ids"
+    >,
+  ): Promise<StaffBenefits> =>
+    request(`/admin/staff/${encodeURIComponent(staffId)}/benefits`, {
+      method: "PUT",
+      body: jsonBody(data),
+    }),
+  purchaseStaffBenefit: (
+    itemId: string,
+    modifiers: Array<{ option_id: string; quantity: number }>,
+    idempotencyKey: string,
+  ): Promise<PointsMenuPurchase> =>
+    request("/me/staff-benefits/purchases", {
+      method: "POST",
+      body: jsonBody({ item_id: itemId, modifiers }),
+      idempotencyKey,
+    }),
   getMore,
   getContacts: (): Promise<ContactsData> =>
     isDemoMode ? demoApi.getContacts() : request("/contacts"),
@@ -1358,14 +1434,14 @@ export const coffeeApi = {
   }> => {
     if (isDemoMode) return demoApi.getAdminMenu(includeArchived);
     const [categories, items] = await Promise.all([
-      request<ListResponse<MenuCategory>>(
-        `/admin/menu/categories${queryString({ page: 1, page_size: 100, include_archived: includeArchived || undefined })}`,
-      ),
-      request<ListResponse<MenuItem>>(
-        `/admin/menu/items${queryString({ page: 1, page_size: 100, include_archived: includeArchived || undefined })}`,
-      ),
+      requestAllPages<MenuCategory>("/admin/menu/categories", {
+        include_archived: includeArchived || undefined,
+      }),
+      requestAllPages<MenuItem>("/admin/menu/items", {
+        include_archived: includeArchived || undefined,
+      }),
     ]);
-    return { categories: categories.items, items: items.items };
+    return { categories, items };
   },
   uploadAdminMedia: async (
     file: File,
@@ -1660,9 +1736,34 @@ export const coffeeApi = {
       : request(`/reviews${queryString({ venue_id: venueId, limit: 100 })}`),
   getMyReviews: (): Promise<{ items: PublicReview[] }> =>
     isDemoMode ? Promise.resolve({ items: [] }) : request("/me/reviews"),
+  getReviewShiftEmployees: (
+    venueId: string,
+    orderId?: string,
+    receiptId?: string,
+  ): Promise<ReviewShiftEmployee[]> =>
+    isDemoMode
+      ? Promise.resolve([])
+      : request(
+          `/reviews/on-shift${queryString({ venue_id: venueId, order_id: orderId, receipt_id: receiptId })}`,
+        ),
+  getReviewReceipts: (
+    venueId: string,
+  ): Promise<Array<{ id: string; created_at: string }>> =>
+    isDemoMode
+      ? Promise.resolve([])
+      : request(`/reviews/receipts${queryString({ venue_id: venueId })}`),
+  getReviewShifts: (venueId: string): Promise<ReviewShift[]> =>
+    request(`/admin/review-shifts${queryString({ venue_id: venueId })}`),
+  saveReviewShift: ({ id, ...shift }: ReviewShift): Promise<ReviewShift> =>
+    request(`/admin/review-shifts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: jsonBody(shift),
+    }),
   createReview: (payload: {
+    staff_ids?: string[];
     venue_id: string;
     order_id: string | null;
+    receipt_id?: string | null;
     employee_staff_id: string | null;
     rating: number;
     text: string;
@@ -1802,6 +1903,28 @@ export const coffeeApi = {
     request("/admin/bulk-bonus/preview", {
       method: "POST",
       body: jsonBody(payload),
+    }),
+  getBroadcasts: (): Promise<ListResponse<BroadcastRecord>> =>
+    request("/admin/broadcasts?page_size=50"),
+  previewBroadcast: (
+    draft: BroadcastDraft,
+  ): Promise<{ audience_count: number }> =>
+    request("/admin/broadcasts/preview", {
+      method: "POST",
+      body: jsonBody(draft),
+    }),
+  createBroadcastDraft: (
+    draft: BroadcastDraft,
+    idempotencyKey: string,
+  ): Promise<BroadcastRecord> =>
+    request("/admin/broadcasts", {
+      method: "POST",
+      body: jsonBody(draft),
+      idempotencyKey,
+    }),
+  confirmBroadcast: (id: string): Promise<{ recipient_count: number }> =>
+    request(`/admin/broadcasts/${encodeURIComponent(id)}/confirm`, {
+      method: "POST",
     }),
   confirmBulkBonus: (
     payload: BulkBonusDraft & { preview_hash: string },

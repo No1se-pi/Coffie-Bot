@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import get_db_session
-from app.models.enums import PermissionCode
+from app.models.enums import PermissionCode, Role
 from app.repositories.admin import AdminRepository
+from app.repositories.receipts import ReceiptRepository
 from app.schemas.admin import MediaUploadResponse, media_upload_response
 from app.security.rbac import Actor, require_permissions
 from app.services.admin import MAX_MEDIA_BYTES, AdminService, MediaDownload, RequestMetadata
@@ -144,19 +145,34 @@ async def upload_receipt_media(
 async def serve_receipt_media(
     media_id: UUID,
     request: Request,
-    _actor: ReceiptMediaReader,
+    actor: ReceiptMediaReader,
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> Response:
     """Receipt photos are staff-private even when their opaque UUID leaks."""
 
     settings = cast(Settings, request.app.state.settings)
-    download = await AdminService(repository=AdminRepository(session)).get_media_download(
+    repository = AdminRepository(session)
+    if actor.role not in {Role.OWNER, Role.ADMIN}:
+        media = await repository.get_media(media_id, active_only=True)
+        if media is None or (
+            media.uploaded_by_user_id != actor.user_id
+            and (
+                actor.staff_member_id is None
+                or not await ReceiptRepository(session).has_staff_photo(
+                    media_id, actor.staff_member_id
+                )
+            )
+        ):
+            raise AppError(code="not_found", message="Media file was not found", status_code=404)
+    download = await AdminService(repository=repository).get_media_download(
         media_id=media_id,
         media_root=settings.media_root,
     )
     if download.kind != "receipt":
         raise AppError(code="not_found", message="Media file was not found", status_code=404)
-    return _file_response(download)
+    response = _file_response(download)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @router.get("/media/{media_id}", response_class=FileResponse)

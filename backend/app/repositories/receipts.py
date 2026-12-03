@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.access import User
 from app.models.audit import AuditEvent
-from app.models.content import Venue
+from app.models.content import Location, Venue
 from app.models.media import MediaFile
 from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag, ReceiptRiskSettings
 
@@ -22,6 +22,26 @@ from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag, Recei
 class ReceiptRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def location_belongs_to_venue(self, location_id: UUID, venue_id: UUID) -> bool:
+        return bool(
+            await self._session.scalar(
+                select(Location.id).where(
+                    Location.id == location_id,
+                    Location.venue_id == venue_id,
+                    Location.is_active.is_(True),
+                )
+            )
+        )
+
+    async def has_staff_photo(self, media_id: UUID, staff_id: UUID) -> bool:
+        return bool(
+            await self._session.scalar(
+                select(Receipt.id)
+                .where(Receipt.image_media_id == media_id, Receipt.created_by_staff_id == staff_id)
+                .limit(1)
+            )
+        )
 
     def transaction(self) -> AbstractAsyncContextManager[None]:
         return self._transaction()
@@ -84,12 +104,13 @@ class ReceiptRepository:
             )
         )
 
-    async def list_receipts(self, *, limit: int) -> list[Receipt]:
-        return list(
-            await self._session.scalars(
-                select(Receipt).order_by(Receipt.created_at.desc(), Receipt.id.desc()).limit(limit)
-            )
+    async def list_receipts(self, *, limit: int, staff_id: UUID | None = None) -> list[Receipt]:
+        statement = (
+            select(Receipt).order_by(Receipt.created_at.desc(), Receipt.id.desc()).limit(limit)
         )
+        if staff_id is not None:
+            statement = statement.where(Receipt.created_by_staff_id == staff_id)
+        return list(await self._session.scalars(statement))
 
     async def get_user(self, user_id: UUID) -> User | None:
         return cast(User | None, await self._session.scalar(select(User).where(User.id == user_id)))
@@ -121,7 +142,11 @@ class ReceiptRepository:
         user_id: UUID | None = None,
         amount_minor: int | None = None,
     ) -> int:
-        statement = select(func.count()).select_from(Receipt).where(Receipt.created_at >= since)
+        statement = (
+            select(func.count())
+            .select_from(Receipt)
+            .where(Receipt.created_at >= since, Receipt.is_draft.is_(False))
+        )
         if staff_id is not None:
             statement = statement.where(Receipt.created_by_staff_id == staff_id)
         if user_id is not None:

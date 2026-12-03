@@ -29,6 +29,7 @@ from app.models.enums import (
 from app.models.loyalty import LoyaltyOperation
 from app.repositories.bulk_bonus import BulkBonusRepository
 from app.security.rbac import Actor
+from app.services.notifications import bulk_bonus_text
 from app.services.point_ledger import PointLedger
 
 
@@ -38,6 +39,7 @@ class BulkBonusCommand:
     points_per_user: int
     reason: str
     venue_id: UUID | None
+    guest_message: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +51,7 @@ class BulkBonusPreview:
     reason: str
     venue_id: UUID | None
     preview_hash: str
+    notification_text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +74,8 @@ class BulkBonusService:
             _validation("bulk_bonus_customer_unavailable", "Некоторые клиенты недоступны")
         if not audience:
             _validation("bulk_bonus_empty_audience", "Не найдено подходящих клиентов")
-        return _preview(normalized, audience)
+        settings = await self._repository.point_ledger_repository.get_settings()
+        return _preview(normalized, audience, settings.currency_name if settings else "баллы")
 
     async def confirm(
         self,
@@ -98,20 +102,20 @@ class BulkBonusService:
                     tuple(await self._repository.list_items(existing.id)),
                     True,
                 )
+            settings = await self._repository.point_ledger_repository.get_settings(
+                lock_mode="share"
+            )
+            if settings is None or not settings.points_enabled:
+                _conflict("points_program_disabled", "Балльная программа отключена")
             audience = await self._repository.audience(normalized.customer_ids)
             locked = await self._repository.lock_audience(audience)
             if [user.id for user, _state in locked] != audience:
                 _conflict(
                     "bulk_bonus_audience_changed", "Список клиентов изменился; повторите preview"
                 )
-            actual_preview = _preview(normalized, audience)
+            actual_preview = _preview(normalized, audience, settings.currency_name)
             if not hmac.compare_digest(actual_preview.preview_hash, preview_hash):
                 _conflict("bulk_bonus_preview_stale", "Preview устарел; пересчитайте начисление")
-            settings = await self._repository.point_ledger_repository.get_settings(
-                lock_mode="share"
-            )
-            if settings is None or not settings.points_enabled:
-                _conflict("points_program_disabled", "Балльная программа отключена")
             venue = None
             if normalized.venue_id is not None:
                 venue = await self._repository.point_ledger_repository.get_venue(
@@ -127,6 +131,7 @@ class BulkBonusService:
                 id=uuid4(),
                 status=BulkBonusStatus.COMPLETED,
                 reason=normalized.reason,
+                guest_message=normalized.guest_message,
                 points_per_user=normalized.points_per_user,
                 recipient_count=len(audience),
                 total_points=len(audience) * normalized.points_per_user,
@@ -194,7 +199,9 @@ class BulkBonusService:
                             payload={
                                 "operation_id": str(operation.id),
                                 "points": normalized.points_per_user,
-                                "reason": normalized.reason,
+                                "guest_message": normalized.guest_message,
+                                "currency_name": settings.currency_name,
+                                "balance_after": mutation.global_balance_after,
                             },
                             idempotency_key=f"operation:{operation.id}",
                             status=OutboxStatus.PENDING,
@@ -232,16 +239,23 @@ def _validate(command: BulkBonusCommand) -> BulkBonusCommand:
         _validation("invalid_bulk_bonus_reason", "Укажите причину начисления")
     if len(command.customer_ids) > 10_000:
         _validation("bulk_bonus_audience_too_large", "Список превышает 10000 клиентов")
-    return BulkBonusCommand(command.customer_ids, command.points_per_user, reason, command.venue_id)
+    message = (command.guest_message or "").strip() or None
+    if message and len(message) > 1000:
+        _validation("invalid_bulk_bonus_message", "Сообщение должно быть не длиннее 1000 символов")
+    return BulkBonusCommand(
+        command.customer_ids, command.points_per_user, reason, command.venue_id, message
+    )
 
 
-def _preview(command: BulkBonusCommand, audience: list[UUID]) -> BulkBonusPreview:
+def _preview(command: BulkBonusCommand, audience: list[UUID], currency: str) -> BulkBonusPreview:
     payload = {
         "customer_ids": [str(value) for value in audience],
         "points_per_user": command.points_per_user,
         "reason": command.reason,
         "venue_id": str(command.venue_id) if command.venue_id else None,
     }
+    if command.guest_message:
+        payload["guest_message"] = command.guest_message
     return BulkBonusPreview(
         customer_ids=tuple(audience),
         recipient_count=len(audience),
@@ -250,6 +264,7 @@ def _preview(command: BulkBonusCommand, audience: list[UUID]) -> BulkBonusPrevie
         reason=command.reason,
         venue_id=command.venue_id,
         preview_hash=hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
+        notification_text=bulk_bonus_text(command.points_per_user, currency, command.guest_message),
     )
 
 
@@ -266,6 +281,7 @@ def _request_hash(command: BulkBonusCommand, preview_hash: str) -> str:
                 "reason": command.reason,
                 "venue_id": str(command.venue_id) if command.venue_id else None,
                 "preview_hash": preview_hash,
+                **({"guest_message": command.guest_message} if command.guest_message else {}),
             },
             sort_keys=True,
         ).encode()

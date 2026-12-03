@@ -14,11 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.access import User
 from app.models.audit import AuditEvent
+from app.models.customers import CustomerIdentity
 from app.models.delivery import Broadcast, BroadcastDelivery
 from app.models.enums import (
     AuditSeverity,
     BroadcastStatus,
     DeliveryStatus,
+    IdentityProvider,
     UserStatus,
 )
 
@@ -316,6 +318,17 @@ class AdminBroadcastRepository:
             raw_ids = audience_filter.get("user_ids", [])
             selected_ids = [UUID(value) for value in raw_ids if isinstance(value, str)]
             statement = statement.where(User.id.in_(selected_ids))
+        elif audience_filter.get("mode") == "without_phone":
+            verified_phone = (
+                select(CustomerIdentity.id)
+                .where(
+                    CustomerIdentity.user_id == User.id,
+                    CustomerIdentity.provider == IdentityProvider.PHONE,
+                    CustomerIdentity.is_verified.is_(True),
+                )
+                .exists()
+            )
+            statement = statement.where(User.telegram_id.is_not(None), ~verified_phone)
         return statement
 
     @staticmethod

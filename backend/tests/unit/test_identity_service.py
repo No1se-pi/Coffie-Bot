@@ -250,6 +250,10 @@ async def test_registration_is_repeat_safe_and_initializes_welcome_state_once() 
     assert second.created is False
     assert first.identity.user.id == second.identity.user.id
     assert first.identity.role is Role.CUSTOMER
+    assert first.card.user.phone_qr_reminder_pending is True
+    second.card.user.phone_qr_reminder_pending = False
+    returning = await service.register_telegram_user(_telegram_user(), now=NOW)
+    assert returning.card.user.phone_qr_reminder_pending is False
     assert len(repository.initialize_calls) == 1
     initialization = repository.initialize_calls[0]
     assert initialization["welcome_bonus_points"] == 10
@@ -259,7 +263,7 @@ async def test_registration_is_repeat_safe_and_initializes_welcome_state_once() 
     assert initialization["qr_token"] != "42"
     assert len(initialization["short_code"]) == 8
     assert first.card.loyalty_state.points_balance == 10
-    assert repository.commits == 2
+    assert repository.commits == 3
 
 
 @pytest.mark.asyncio

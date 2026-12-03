@@ -36,6 +36,7 @@ def _command(payload: BulkBonusRequest) -> BulkBonusCommand:
         points_per_user=payload.points_per_user,
         reason=payload.reason,
         venue_id=payload.venue_id,
+        guest_message=payload.guest_message,
     )
 
 

@@ -23,6 +23,7 @@ import type {
   Promotion,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { StaffBenefitEditor } from "../components/StaffBenefitEditor";
 import { useResource } from "../hooks/useResource";
 import { formatDateTime, formatMoney } from "../utils/format";
 import { AdminBirthdayEditor, AdminLoyaltyV2Controls } from "./admin-loyalty";
@@ -1055,6 +1056,9 @@ function StaffMemberEditor({
           </Button>
         )}
       </div>
+      {canManageAdmins && member.role !== "courier" && (
+        <StaffBenefitEditor staffId={member.id} />
+      )}
       {editing && manageable && (
         <form className="form" onSubmit={(event) => void save(event)}>
           <div className="form-grid">
@@ -1172,8 +1176,10 @@ export function AdminStaffPage() {
   const { actor } = useAuth();
   const canManageAdmins = actor?.role === "owner";
   const staffResource = useResource(coffeeApi.getAdminStaff);
-  const customersResource = useResource(() =>
-    coffeeApi.getAdminUsers(undefined, "active"),
+  const [customerQuery, setCustomerQuery] = useState("");
+  const customersResource = useResource(
+    () => coffeeApi.getAdminUsers(customerQuery.trim() || undefined),
+    [customerQuery],
   );
   const tipProfilesResource = useResource(coffeeApi.getPendingTipProfiles);
   const [query, setQuery] = useState("");
@@ -1218,7 +1224,7 @@ export function AdminStaffPage() {
     [customersResource.data, existingUserIds],
   );
   const visibleStaff = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
+    const normalized = query.trim().replace(/^@/, "").toLowerCase();
     return (staffResource.data?.items ?? []).filter((member) => {
       const matchesQuery =
         !normalized ||
@@ -1290,18 +1296,55 @@ export function AdminStaffPage() {
               в списке клиентов.
             </p>
             <div className="form-grid">
+              <Field label="Поиск клиента">
+                <input
+                  value={customerQuery}
+                  placeholder="@username или имя"
+                  onChange={(event) => {
+                    setCustomerQuery(event.target.value);
+                    setUserId("");
+                  }}
+                />
+              </Field>
+              {customersResource.loading && <Loader />}
+              {customersResource.error && (
+                <ErrorState
+                  error={customersResource.error}
+                  onRetry={customersResource.reload}
+                  compact
+                />
+              )}
+              {customerQuery.trim() &&
+                !customersResource.loading &&
+                !customersResource.error &&
+                availableCustomers.length === 0 && (
+                  <p className="muted">
+                    {customersResource.data?.items.length
+                      ? "Найденные пользователи уже сотрудники."
+                      : "Клиент не найден. Попросите его отправить /start боту."}
+                  </p>
+                )}
               <Field label="Клиент">
                 <select
                   value={userId}
                   onChange={(event) => setUserId(event.target.value)}
                 >
                   <option value="">Выберите клиента</option>
-                  {availableCustomers.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.display_name} ·{" "}
-                      {adminIdentityLabel(user.username, user.telegram_id)}
-                    </option>
-                  ))}
+                  {(customersResource.loading ? [] : availableCustomers).map(
+                    (user) => (
+                      <option
+                        key={user.id}
+                        value={user.id}
+                        disabled={user.status !== "active"}
+                      >
+                        {user.display_name} ·{" "}
+                        {adminIdentityLabel(user.username, user.telegram_id)}
+                        {user.status !== "active"
+                          ? " · аккаунт недоступен"
+                          : ""}
+                      </option>
+                    ),
+                  )}
                 </select>
               </Field>
               <Field label="Роль">
@@ -3673,6 +3716,18 @@ function PromotionEditor({
   const [venueId, setVenueId] = useState(promotion?.venue_id ?? "");
   const [title, setTitle] = useState(promotion?.title ?? "");
   const [text, setText] = useState(promotion?.text ?? "");
+  const [materialType, setMaterialType] = useState<
+    NonNullable<Promotion["material_type"]>
+  >(promotion?.material_type ?? "promotion");
+  const [organizationWide, setOrganizationWide] = useState(
+    promotion?.organization_wide ?? false,
+  );
+  const [pinned, setPinned] = useState(promotion?.pinned ?? false);
+  const [displayOrder, setDisplayOrder] = useState(
+    promotion?.display_order ?? 0,
+  );
+  const [buttonLabel, setButtonLabel] = useState(promotion?.button_label ?? "");
+  const [buttonUrl, setButtonUrl] = useState(promotion?.button_url ?? "");
   const [imageMediaId, setImageMediaId] = useState<string | null>(
     promotion?.image_media_id ?? null,
   );
@@ -3692,7 +3747,7 @@ function PromotionEditor({
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() || !text.trim()) {
-      setError("Укажите заголовок и текст акции");
+      setError("Укажите заголовок и текст материала");
       return;
     }
     if (!venueId && !promotion) {
@@ -3702,16 +3757,22 @@ function PromotionEditor({
     const startIso = startsAt ? new Date(startsAt).toISOString() : null;
     const endIso = endsAt ? new Date(endsAt).toISOString() : null;
     if (startIso && endIso && endIso <= startIso) {
-      setError("Окончание акции должно быть позже начала");
+      setError("Конец публикации должен быть позже начала");
       return;
     }
     setSaving(true);
     setError(null);
     try {
       await coffeeApi.savePromotion(promotion, {
-        ...(venueId ? { venue_id: venueId } : {}),
+        ...(!promotion && venueId ? { venue_id: venueId } : {}),
         title: title.trim(),
         text: text.trim(),
+        material_type: materialType,
+        organization_wide: organizationWide,
+        pinned,
+        display_order: displayOrder,
+        button_label: buttonLabel.trim() || null,
+        button_url: buttonUrl.trim() || null,
         image_media_id: imageMediaId,
         starts_at: startIso,
         ends_at: endIso,
@@ -3728,7 +3789,20 @@ function PromotionEditor({
   return (
     <Panel>
       <form className="form" onSubmit={(event) => void save(event)}>
-        <h2>{promotion ? "Редактировать акцию" : "Новая акция"}</h2>
+        <h2>{promotion ? "Редактировать материал" : "Новый материал"}</h2>
+        <Field label="Тип материала">
+          <select
+            value={materialType}
+            disabled={promotion?.pricing_enabled}
+            onChange={(event) =>
+              setMaterialType(event.target.value as typeof materialType)
+            }
+          >
+            <option value="news">Новость</option>
+            <option value="greeting">Поздравление</option>
+            <option value="promotion">Акция или предложение со скидкой</option>
+          </select>
+        </Field>
         <Field label="Заведение">
           <select
             value={venueId}
@@ -3743,17 +3817,58 @@ function PromotionEditor({
             ))}
           </select>
         </Field>
-        <Field label="Заголовок акции">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={organizationWide}
+            onChange={(event) => setOrganizationWide(event.target.checked)}
+          />
+          Показывать во всех заведениях
+        </label>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={pinned}
+            onChange={(event) => setPinned(event.target.checked)}
+          />
+          Закрепить в начале карусели
+        </label>
+        <Field label="Порядок показа" hint="Меньшее число показывается раньше.">
+          <input
+            type="number"
+            min={0}
+            max={1000000}
+            step={1}
+            value={displayOrder}
+            onChange={(event) => setDisplayOrder(Number(event.target.value))}
+          />
+        </Field>
+        <Field label="Заголовок">
           <input
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />
         </Field>
-        <Field label="Текст акции">
+        <Field label="Текст">
           <textarea
             rows={4}
             value={text}
             onChange={(event) => setText(event.target.value)}
+          />
+        </Field>
+        <Field label="Подпись кнопки">
+          <input
+            value={buttonLabel}
+            maxLength={80}
+            onChange={(event) => setButtonLabel(event.target.value)}
+          />
+        </Field>
+        <Field label="Ссылка HTTPS">
+          <input
+            type="url"
+            value={buttonUrl}
+            maxLength={2048}
+            onChange={(event) => setButtonUrl(event.target.value)}
           />
         </Field>
         <Field
@@ -3817,7 +3932,7 @@ function PromotionEditor({
             Отмена
           </Button>
           <Button type="submit" disabled={saving || uploading}>
-            {saving ? "Сохраняем…" : "Сохранить черновик"}
+            {saving ? "Сохраняем…" : "Сохранить материал"}
           </Button>
         </div>
       </form>

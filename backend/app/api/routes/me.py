@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, cast
 from uuid import UUID
 
@@ -63,7 +64,26 @@ async def current_card(
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> CardResponse:
     card = await _service(request, session).get_card(actor.user_id)
-    return card_response(card)
+    response = card_response(card)
+    if card.user.phone_qr_reminder_pending:
+        settings = cast(Settings, request.app.state.settings)
+        path = settings.seed_file.with_name("phone-qr-reminder.txt")
+        try:
+            response.phone_qr_reminder = (
+                await asyncio.to_thread(path.read_text, encoding="utf-8")
+            ).strip()
+        except FileNotFoundError:
+            pass
+    return response
+
+
+@router.put("/card/phone-qr-reminder-dismissal", status_code=204)
+async def dismiss_phone_qr_reminder(
+    request: Request,
+    actor: Annotated[Actor, Depends(get_current_actor)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await _service(request, session).dismiss_phone_qr_reminder(actor.user_id)
 
 
 @router.get(

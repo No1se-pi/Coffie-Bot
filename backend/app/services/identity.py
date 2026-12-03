@@ -108,6 +108,8 @@ class IdentityRepositoryPort(Protocol):
 
     async def get_card_view(self, user_id: UUID) -> CardViewRecord | None: ...
 
+    async def dismiss_phone_qr_reminder(self, user_id: UUID) -> None: ...
+
     async def revoke_session(
         self,
         *,
@@ -387,6 +389,9 @@ class IdentityService:
             _raise_not_found("Active customer card is unavailable")
         return card
 
+    async def dismiss_phone_qr_reminder(self, user_id: UUID) -> None:
+        await self._repository.dismiss_phone_qr_reminder(user_id)
+
     async def list_history(
         self,
         *,
@@ -455,6 +460,7 @@ class IdentityService:
             created or await self._repository.get_card_view(user.id) is None
         )
         if customer_aggregate_missing:
+            user.phone_qr_reminder_pending = True
             welcome_bonus = (
                 loyalty_settings.welcome_bonus_points
                 if loyalty_settings is not None and loyalty_settings.points_enabled

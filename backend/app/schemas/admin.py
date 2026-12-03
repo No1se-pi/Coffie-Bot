@@ -264,6 +264,11 @@ class PromotionResponse(ApiSchema):
     venue_id: UUID
     title: str
     text: str
+    material_type: str
+    organization_wide: bool
+    pinned: bool
+    display_order: int
+    pricing_enabled: bool
     image_media_id: UUID | None
     image_url: str | None
     button_label: str | None
@@ -287,6 +292,10 @@ class PromotionCreate(ApiSchema):
     venue_id: UUID | None = None
     title: str = Field(min_length=1, max_length=200)
     text: str = Field(min_length=1, max_length=20_000)
+    material_type: Literal["promotion", "news", "greeting"] = "promotion"
+    organization_wide: bool = False
+    pinned: bool = False
+    display_order: int = Field(default=0, ge=0, le=1_000_000)
     image_media_id: UUID | None = None
     button_label: str | None = Field(default=None, max_length=80)
     button_url: str | None = Field(default=None, max_length=2_048)
@@ -307,6 +316,10 @@ class PromotionCreate(ApiSchema):
 class PromotionUpdate(ApiSchema):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     text: str | None = Field(default=None, min_length=1, max_length=20_000)
+    material_type: Literal["promotion", "news", "greeting"] = "promotion"
+    organization_wide: bool = False
+    pinned: bool = False
+    display_order: int = Field(default=0, ge=0, le=1_000_000)
     image_media_id: UUID | None = None
     button_label: str | None = Field(default=None, max_length=80)
     button_url: str | None = Field(default=None, max_length=2_048)
@@ -615,6 +628,11 @@ def promotion_response(item: Promotion) -> PromotionResponse:
         venue_id=item.venue_id,
         title=item.title,
         text=item.body,
+        material_type=item.material_type,
+        organization_wide=item.organization_wide,
+        pinned=item.pinned,
+        display_order=item.display_order,
+        pricing_enabled=item.pricing_enabled,
         image_media_id=item.image_media_id,
         image_url=media_url(item.image_media_id),
         button_label=item.button_label,

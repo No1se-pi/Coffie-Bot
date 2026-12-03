@@ -1,5 +1,10 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { useSearchParams } from "react-router-dom";
+import { ReviewShiftEditor } from "../components/ReviewShiftEditor";
+import { TelegramBroadcastEditor } from "../components/TelegramBroadcastEditor";
+import { AuthContext } from "../auth/AuthContext";
+import { useContext } from "react";
 import { coffeeApi, createIdempotencyKey } from "../api/client";
 import type {
   BulkBonusDraft,
@@ -12,6 +17,7 @@ import type {
 import { useResource } from "../hooks/useResource";
 import { formatDateTime, formatMoney } from "../utils/format";
 import {
+  Avatar,
   Badge,
   Button,
   EmptyState,
@@ -59,6 +65,12 @@ function ReviewCard({
         {value.venue_name} · {formatDateTime(value.created_at)}
       </small>
       {admin && <p className="muted">Оценка: {value.rating}/5</p>}
+      {admin && !!value.reviewed_staff?.length && (
+        <p>
+          Бариста:{" "}
+          {value.reviewed_staff.map((employee) => employee.name).join(", ")}
+        </p>
+      )}
       {admin && value.moderation_note && (
         <p>Заметка: {value.moderation_note}</p>
       )}
@@ -67,28 +79,57 @@ function ReviewCard({
 }
 
 export function ReviewsPage() {
+  const [params] = useSearchParams();
+  const orderId = params.get("order");
+  const orderVenueId = params.get("venue");
   const venues = useResource(coffeeApi.getVenues);
   const reviews = useResource(() => coffeeApi.getReviews());
   const mine = useResource(coffeeApi.getMyReviews);
-  const [venueId, setVenueId] = useState("");
+  const [venueId, setVenueId] = useState(orderVenueId ?? "");
+  const [receiptId, setReceiptId] = useState("");
+  const [selectedStaff, setSelectedStaff] = useState<string[]>([]);
+  const receipts = useResource(
+    () =>
+      venueId && !orderId
+        ? coffeeApi.getReviewReceipts(venueId)
+        : Promise.resolve([]),
+    [venueId, orderId],
+  );
+  const shift = useResource(
+    () =>
+      venueId
+        ? coffeeApi.getReviewShiftEmployees(
+            venueId,
+            orderId ?? undefined,
+            receiptId || undefined,
+          )
+        : Promise.resolve([]),
+    [venueId, orderId, receiptId],
+  );
   const [rating, setRating] = useState(5);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
       await coffeeApi.createReview({
         venue_id: venueId,
-        order_id: null,
+        order_id: orderId,
+        receipt_id: receiptId || undefined,
+        staff_ids: selectedStaff,
         employee_staff_id: null,
         rating,
         text,
         author_display_name: null,
       });
       setText("");
+      setReceiptId("");
+      setSelectedStaff([]);
+      await receipts.reload();
       await mine.reload();
     } catch (reason) {
       setError(
@@ -103,12 +144,17 @@ export function ReviewsPage() {
   return (
     <Page title="Отзывы" eyebrow="Публикация после модерации">
       <Panel>
-        <h2>Оставить отзыв</h2>
+        <h2>Оцените бариста</h2>
         <form className="form" onSubmit={(event) => void submit(event)}>
           <Field label="Заведение">
             <select
               value={venueId}
-              onChange={(event) => setVenueId(event.target.value)}
+              onChange={(event) => {
+                setVenueId(event.target.value);
+                setReceiptId("");
+                setSelectedStaff([]);
+              }}
+              disabled={Boolean(orderId) || busy}
               required
             >
               <option value="">Выберите заведение</option>
@@ -119,6 +165,68 @@ export function ReviewsPage() {
               ))}
             </select>
           </Field>
+          {venueId && !orderId && !!receipts.data?.length && (
+            <Field label="Посещение">
+              <select
+                value={receiptId}
+                disabled={busy || receipts.loading}
+                onChange={(event) => {
+                  setReceiptId(event.target.value);
+                  setSelectedStaff([]);
+                }}
+              >
+                <option value="">Текущая смена</option>
+                {receipts.data.map((receipt) => (
+                  <option key={receipt.id} value={receipt.id}>
+                    {formatDateTime(receipt.created_at)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {venueId && shift.loading && <Loader />}
+          {venueId && shift.error && (
+            <ErrorState error={shift.error} onRetry={shift.reload} compact />
+          )}
+          {venueId && !shift.loading && !shift.error && (
+            <fieldset>
+              <legend>
+                {orderId
+                  ? "Смена в момент заказа"
+                  : receiptId
+                    ? "Смена в момент посещения"
+                    : "Текущая смена"}
+              </legend>
+              {shift.data?.length ? (
+                shift.data.map((employee) => (
+                  <label key={employee.id} className="checkbox">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={selectedStaff.includes(employee.id)}
+                      onChange={(event) =>
+                        setSelectedStaff((current) =>
+                          event.target.checked
+                            ? [...current, employee.id]
+                            : current.filter((value) => value !== employee.id),
+                        )
+                      }
+                    />
+                    <Avatar
+                      name={employee.name}
+                      src={employee.photo_url || null}
+                    />
+                    {employee.name}
+                  </label>
+                ))
+              ) : (
+                <p>Состав смены пока не указан.</p>
+              )}
+              <p className="muted">
+                Без выбора сотрудника отзыв относится ко всей смене.
+              </p>
+            </fieldset>
+          )}
           <Field label="Оценка">
             <select
               value={rating}
@@ -365,6 +473,7 @@ export function StaffPendingPassPurchases() {
 
 export function AdminReviewsPage() {
   const [status, setStatus] = useState<ReviewStatus | "">("pending");
+  const [schedule, setSchedule] = useState(false);
   const resource = useResource(
     () => coffeeApi.getAdminReviews(status || undefined),
     [status],
@@ -386,6 +495,10 @@ export function AdminReviewsPage() {
   };
   return (
     <Page title="Публичные отзывы" eyebrow="Очередь модерации">
+      <Button variant="secondary" onClick={() => setSchedule(!schedule)}>
+        Расписание бариста
+      </Button>
+      {schedule && <ReviewShiftEditor />}
       <Field label="Статус">
         <select
           value={status}
@@ -875,10 +988,14 @@ export function AdminSubscriptionsPage() {
 }
 
 export function AdminBulkBonusPage() {
+  const actor = useContext(AuthContext)?.actor;
+  const [broadcastsOpen, setBroadcastsOpen] = useState(false);
   const venues = useResource(coffeeApi.getVenues);
   const [customers, setCustomers] = useState("");
   const [points, setPoints] = useState(100);
   const [reason, setReason] = useState("");
+  const [guestMessage, setGuestMessage] = useState("");
+  const [error, setError] = useState<Error | null>(null);
   const [venueId, setVenueId] = useState<string | null>(null);
   const [preview, setPreview] = useState<BulkBonusPreview | null>(null);
   const [key, setKey] = useState(createIdempotencyKey);
@@ -891,6 +1008,7 @@ export function AdminBulkBonusPage() {
       .filter(Boolean),
     points_per_user: points,
     reason,
+    guest_message: guestMessage.trim() || null,
     venue_id: venueId,
   });
   const rotate = () => {
@@ -899,16 +1017,26 @@ export function AdminBulkBonusPage() {
   };
   const calculate = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
+    setError(null);
+    setPreview(null);
     try {
       setPreview(await coffeeApi.previewBulkBonus(draft()));
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason
+          : new Error("Не удалось рассчитать начисление"),
+      );
     } finally {
       setBusy(false);
     }
   };
   const confirm = async () => {
-    if (!preview) return;
+    if (!preview || busy) return;
     setBusy(true);
+    setError(null);
     try {
       const value = await coffeeApi.confirmBulkBonus(
         { ...draft(), preview_hash: preview.preview_hash },
@@ -919,6 +1047,12 @@ export function AdminBulkBonusPage() {
       );
       setPreview(null);
       setKey(createIdempotencyKey());
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason
+          : new Error("Не удалось подтвердить начисление"),
+      );
     } finally {
       setBusy(false);
     }
@@ -950,7 +1084,7 @@ export function AdminBulkBonusPage() {
               }}
             />
           </Field>
-          <Field label="Причина">
+          <Field label="Служебная причина">
             <input
               value={reason}
               onChange={(event) => {
@@ -958,6 +1092,19 @@ export function AdminBulkBonusPage() {
                 rotate();
               }}
               required
+            />
+          </Field>
+          <Field
+            label="Сообщение гостю"
+            hint="Необязательно. Гость увидит его в Telegram."
+          >
+            <textarea
+              maxLength={1000}
+              value={guestMessage}
+              onChange={(event) => {
+                setGuestMessage(event.target.value);
+                rotate();
+              }}
             />
           </Field>
           <Field label="Заведение" hint="Обязательно при раздельных кошельках">
@@ -990,12 +1137,28 @@ export function AdminBulkBonusPage() {
           <p>
             Всего баллов: <strong>{preview.total_points}</strong>
           </p>
+          <p style={{ whiteSpace: "pre-wrap" }}>{preview.notification_text}</p>
+          <p className="muted">
+            В конце сообщения будет баланс гостя после начисления.
+          </p>
           <Button disabled={busy} onClick={() => void confirm()}>
             Подтвердить начисление
           </Button>
         </Panel>
       )}
       {result && <p className="notice">{result}</p>}
+      {error && <ErrorState error={error} compact />}
+      {actor?.role === "owner" && (
+        <>
+          <Button
+            variant="secondary"
+            onClick={() => setBroadcastsOpen(!broadcastsOpen)}
+          >
+            Рассылки в Telegram
+          </Button>
+          {broadcastsOpen && <TelegramBroadcastEditor />}
+        </>
+      )}
     </Page>
   );
 }

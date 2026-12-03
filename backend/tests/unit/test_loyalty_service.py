@@ -12,7 +12,7 @@ from app.core.errors import AppError
 from app.models.access import User
 from app.models.audit import AuditEvent
 from app.models.cards import UserCard
-from app.models.content import MenuItem
+from app.models.content import MenuItem, Venue
 from app.models.delivery import NotificationOutbox
 from app.models.enums import (
     CardStatus,
@@ -42,9 +42,38 @@ from app.repositories.loyalty import (
     RewardPage,
 )
 from app.security.rbac import Actor
-from app.services.loyalty import LoyaltyRepositoryPort, LoyaltyService
+from app.services.loyalty import (
+    LoyaltyRepositoryPort,
+    LoyaltyService,
+    _calculate_venue_accrual,
+    _redemption_policy,
+)
+from app.services.loyalty_calculations import LoyaltyRuleViolation
 
 NOW = datetime(2026, 7, 27, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("global_enabled", "venue_enabled"), [(False, True), (True, False)])
+def test_venue_purchase_respects_both_loyalty_switches(
+    global_enabled: bool, venue_enabled: bool
+) -> None:
+    settings = loyalty_context().settings
+    settings.points_enabled = global_enabled
+    venue = Venue(loyalty_points_enabled=venue_enabled)
+    with pytest.raises(LoyaltyRuleViolation) as failure:
+        _calculate_venue_accrual(
+            settings, venue, purchase_amount_minor=20_000, accrued_today_points=0
+        )
+    assert failure.value.code == "points_program_disabled"
+
+
+def test_venue_redemption_limit_does_not_change_coffee_shop_policy() -> None:
+    settings = loyalty_context().settings
+    coffee = Venue(loyalty_points_enabled=True)
+    other = Venue(loyalty_points_enabled=True, redemption_percent_override=100)
+    assert _redemption_policy(settings, other).maximum_redemption_percent == 100
+    assert _redemption_policy(settings, coffee).maximum_redemption_percent == 50
+    assert settings.maximum_redemption_percent == 50
 
 
 class FakeTransaction:

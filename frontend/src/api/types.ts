@@ -53,12 +53,16 @@ export interface Venue {
 }
 
 export interface AdminVenue extends Venue {
+  redemption_percent_override?: number | null;
+  online_orders_enabled?: boolean;
   logo_media_id: string | null;
   active: boolean;
   archived_at: string | null;
 }
 
 export interface AdminVenueDraft {
+  redemption_percent_override?: number | null;
+  online_orders_enabled?: boolean;
   slug: string;
   name: string;
   description: string | null;
@@ -199,6 +203,7 @@ export interface AdminCustomerBirthday {
 }
 
 export interface CardData {
+  phone_qr_reminder?: string | null;
   user_id: string;
   display_name: string;
   qr_payload: string;
@@ -260,11 +265,18 @@ export interface Reward {
   qr_payload?: string | null;
 }
 
+export type PromotionMaterialType = "promotion" | "news" | "greeting";
+
 export interface Promotion {
   id: string;
   venue_id?: string;
   title: string;
   text: string;
+  material_type?: PromotionMaterialType;
+  organization_wide?: boolean;
+  pinned?: boolean;
+  display_order?: number;
+  pricing_enabled?: boolean;
   image_url?: string | null;
   image_media_id?: string | null;
   button_label?: string | null;
@@ -281,6 +293,12 @@ export interface PromotionDraft {
   venue_id?: string;
   title: string;
   text: string;
+  material_type?: PromotionMaterialType;
+  organization_wide?: boolean;
+  pinned?: boolean;
+  display_order?: number;
+  button_label?: string | null;
+  button_url?: string | null;
   image_media_id?: string | null;
   starts_at?: string | null;
   ends_at?: string | null;
@@ -532,6 +550,7 @@ export interface OrderOptions {
     center_latitude: number | null;
     center_longitude: number | null;
     radius_meters: number | null;
+    polygon: Array<{ latitude: number; longitude: number }>;
   }>;
 }
 
@@ -637,6 +656,9 @@ export interface CourierOption {
 }
 
 export interface Receipt {
+  loyalty_operation_id?: string | null;
+  is_draft?: boolean;
+  draft_accrual_available?: boolean;
   id: string;
   user_id: string;
   customer_name: string;
@@ -695,6 +717,7 @@ export interface AdminDeliveryZone {
   minimum_order_minor: number | null;
   location_id: string | null;
   radius_meters: number | null;
+  polygon: Array<{ latitude: number; longitude: number }>;
   is_active: boolean;
   sort_order: number;
   archived: boolean;
@@ -1192,7 +1215,23 @@ export interface AdjustmentPreview {
 
 export type ReviewStatus = "pending" | "approved" | "rejected" | "hidden";
 
+export interface ReviewShift {
+  id: string;
+  venue_id: string;
+  starts_at: string;
+  ends_at: string;
+  staff_ids: string[];
+}
+
+export interface ReviewShiftEmployee {
+  id: string;
+  name: string;
+  photo_url: string;
+}
+
 export interface PublicReview {
+  reviewed_staff?: Array<{ id: string; name: string }>;
+  receipt_id?: string | null;
   id: string;
   venue_id: string;
   venue_name: string;
@@ -1277,10 +1316,28 @@ export interface PassUsage {
   replay: boolean;
 }
 
+export interface BroadcastDraft {
+  title: string;
+  message: string;
+  audience: {
+    mode: "all_active" | "without_phone" | "selected";
+    user_ids: string[];
+  };
+}
+
+export interface BroadcastRecord extends BroadcastDraft {
+  id: string;
+  status: string;
+  success_count: number;
+  failure_count: number;
+  skipped_count: number;
+}
+
 export interface BulkBonusDraft {
   customer_ids: string[];
   points_per_user: number;
   reason: string;
+  guest_message?: string | null;
   venue_id: string | null;
 }
 
@@ -1288,6 +1345,7 @@ export interface BulkBonusPreview extends BulkBonusDraft {
   recipient_count: number;
   total_points: number;
   preview_hash: string;
+  notification_text: string;
 }
 
 export interface BulkBonusResult {
@@ -1306,4 +1364,19 @@ export interface BulkBonusResult {
     balance_before: number;
     balance_after: number;
   }>;
+}
+export interface StaffBenefits {
+  unavailable_reason?:
+    | "staff_inactive"
+    | "policy_missing"
+    | "policy_disabled"
+    | "balance_exhausted"
+    | null;
+  staff_id?: string | null;
+  enabled: boolean;
+  monthly_points: number;
+  all_items: boolean;
+  item_ids: string[];
+  balance_points: number;
+  expires_at: string | null;
 }

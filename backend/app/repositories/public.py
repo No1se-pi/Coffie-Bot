@@ -98,7 +98,7 @@ class PublicRepository:
         current_time = now or datetime.now(UTC)
         filters = [Promotion.status == PromotionStatus.PUBLISHED]
         if venue_id is not None:
-            filters.append(Promotion.venue_id == venue_id)
+            filters.append(or_(Promotion.venue_id == venue_id, Promotion.organization_wide))
         if active:
             filters.extend(
                 [
@@ -111,7 +111,12 @@ class PublicRepository:
                 await self._session.scalars(
                     select(Promotion)
                     .where(*filters)
-                    .order_by(Promotion.published_at.desc().nullslast(), Promotion.id)
+                    .order_by(
+                        Promotion.pinned.desc(),
+                        Promotion.display_order,
+                        Promotion.published_at.desc().nullslast(),
+                        Promotion.id,
+                    )
                 )
             ).all()
         )

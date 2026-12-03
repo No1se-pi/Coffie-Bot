@@ -42,37 +42,48 @@ export function ReceiptQuickForm({
   const [accrue, setAccrue] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const [createdNumber, setCreatedNumber] = useState<string | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [createdDraft, setCreatedDraft] = useState(false);
   const [submittedForAccrual, setSubmittedForAccrual] = useState(false);
   const rotate = () => setKey(createIdempotencyKey());
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent, draft = false) => {
     event.preventDefault();
     if (busy) return;
     const amountMinor = Math.round(Number(amount.replace(",", ".")) * 100);
     if (
       !venueId ||
-      !file ||
+      (!draft && !file) ||
       !Number.isSafeInteger(amountMinor) ||
       amountMinor <= 0
     ) {
-      setError(new Error("Выберите точку, укажите сумму и фотографию чека"));
+      setError(
+        new Error(
+          draft
+            ? "Выберите точку и укажите сумму чека"
+            : "Выберите точку, укажите сумму и фотографию чека",
+        ),
+      );
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const mediaId =
-        uploaded?.file === file
-          ? uploaded.id
-          : (await coffeeApi.uploadReceiptMedia(file)).id;
-      setUploaded({ file, id: mediaId });
+      let mediaId: string | null = null;
+      if (file && !draft) {
+        mediaId =
+          uploaded?.file === file
+            ? uploaded.id
+            : (await coffeeApi.uploadReceiptMedia(file)).id;
+        setUploaded({ file, id: mediaId });
+      }
       const receipt = await coffeeApi.createReceipt(
         {
           user_id: userId,
           venue_id: venueId,
-          accrual_location_id: accrue ? locationId : undefined,
+          accrual_location_id: draft || accrue ? locationId : undefined,
           amount_minor: amountMinor,
           image_media_id: mediaId,
+          save_as_draft: draft || undefined,
           receipt_number: null,
           external_id: null,
           fiscal_data: {},
@@ -81,7 +92,8 @@ export function ReceiptQuickForm({
         },
         key,
       );
-      setCreatedNumber(receipt.id.slice(0, 8));
+      setCreatedId(receipt.id);
+      setCreatedDraft(draft);
       setSubmittedForAccrual(Boolean(receipt.loyalty_operation_id));
       setAmount("");
       setFile(null);
@@ -125,7 +137,7 @@ export function ReceiptQuickForm({
               rotate();
             }}
             required
-            key={createdNumber ?? "new-receipt"}
+            key={createdId ?? "new-receipt"}
           />
         </Field>
         {locationId && (
@@ -145,10 +157,26 @@ export function ReceiptQuickForm({
         <Button type="submit" disabled={busy || !venueId}>
           {busy ? "Сохраняем…" : "Сохранить чек"}
         </Button>
+        {!file && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy || !venueId || !amount}
+            onClick={(event) => void submit(event, true)}
+          >
+            Сохранить черновик без фото
+          </Button>
+        )}
       </form>
-      {createdNumber && (
+      {createdId && (
         <p className="notice">
-          Чек {createdNumber} сохранён.
+          {createdDraft ? (
+            <Link to={`/staff/receipts/${createdId}`}>
+              Открыть черновик чека
+            </Link>
+          ) : (
+            <>Чек {createdId.slice(0, 8)} сохранён.</>
+          )}
           {submittedForAccrual && " Операция лояльности записана в истории."}
         </p>
       )}
@@ -175,7 +203,11 @@ export function ReceiptsPage() {
                   <Badge
                     tone={receipt.status === "active" ? "success" : "danger"}
                   >
-                    {receipt.status === "active" ? "Активен" : "Отменён"}
+                    {receipt.status === "cancelled"
+                      ? "Отменён"
+                      : receipt.is_draft
+                        ? "Черновик"
+                        : "Активен"}
                   </Badge>
                 </div>
                 <p>
@@ -216,6 +248,7 @@ export function ReceiptDetailPage() {
   const [externalId, setExternalId] = useState("");
   const [note, setNote] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [accrueOnCompletion, setAccrueOnCompletion] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<Error | null>(null);
   const [photo, setPhoto] = useState<{ id: string; url: string } | null>(null);
@@ -258,12 +291,14 @@ export function ReceiptDetailPage() {
         : resource.data.image_media_id;
       await coffeeApi.editReceipt(receiptId, {
         image_media_id: mediaId,
+        accrue_on_completion: accrueOnCompletion || undefined,
         receipt_number: number.trim() || null,
         external_id: externalId.trim() || null,
         fiscal_data: resource.data.fiscal_data,
         note: note.trim() || null,
       });
       setFile(null);
+      setAccrueOnCompletion(false);
       await resource.reload();
     } catch (reason) {
       setActionError(
@@ -354,18 +389,34 @@ export function ReceiptDetailPage() {
                   onChange={(event) => setNote(event.target.value)}
                 />
               </Field>
-              <Field label="Заменить фото">
+              <Field
+                label={receipt.is_draft ? "Добавить фото" : "Заменить фото"}
+              >
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 />
               </Field>
+              {receipt.draft_accrual_available && file && (
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={accrueOnCompletion}
+                    onChange={(event) =>
+                      setAccrueOnCompletion(event.target.checked)
+                    }
+                  />
+                  Начислить баллы за эту покупку
+                </label>
+              )}
               <Button
                 type="submit"
                 disabled={busy || receipt.status === "cancelled"}
               >
-                Сохранить новую ревизию
+                {receipt.is_draft && file
+                  ? "Завершить чек"
+                  : "Сохранить реквизиты"}
               </Button>
             </form>
           </Panel>

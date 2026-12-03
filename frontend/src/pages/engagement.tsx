@@ -86,13 +86,25 @@ export function ReviewsPage() {
   const reviews = useResource(() => coffeeApi.getReviews());
   const mine = useResource(coffeeApi.getMyReviews);
   const [venueId, setVenueId] = useState(orderVenueId ?? "");
+  const [receiptId, setReceiptId] = useState("");
   const [selectedStaff, setSelectedStaff] = useState<string[]>([]);
+  const receipts = useResource(
+    () =>
+      venueId && !orderId
+        ? coffeeApi.getReviewReceipts(venueId)
+        : Promise.resolve([]),
+    [venueId, orderId],
+  );
   const shift = useResource(
     () =>
       venueId
-        ? coffeeApi.getReviewShiftEmployees(venueId, orderId ?? undefined)
+        ? coffeeApi.getReviewShiftEmployees(
+            venueId,
+            orderId ?? undefined,
+            receiptId || undefined,
+          )
         : Promise.resolve([]),
-    [venueId, orderId],
+    [venueId, orderId, receiptId],
   );
   const [rating, setRating] = useState(5);
   const [text, setText] = useState("");
@@ -107,6 +119,7 @@ export function ReviewsPage() {
       await coffeeApi.createReview({
         venue_id: venueId,
         order_id: orderId,
+        receipt_id: receiptId || undefined,
         staff_ids: selectedStaff,
         employee_staff_id: null,
         rating,
@@ -114,6 +127,9 @@ export function ReviewsPage() {
         author_display_name: null,
       });
       setText("");
+      setReceiptId("");
+      setSelectedStaff([]);
+      await receipts.reload();
       await mine.reload();
     } catch (reason) {
       setError(
@@ -135,6 +151,7 @@ export function ReviewsPage() {
               value={venueId}
               onChange={(event) => {
                 setVenueId(event.target.value);
+                setReceiptId("");
                 setSelectedStaff([]);
               }}
               disabled={Boolean(orderId) || busy}
@@ -148,6 +165,25 @@ export function ReviewsPage() {
               ))}
             </select>
           </Field>
+          {venueId && !orderId && !!receipts.data?.length && (
+            <Field label="Посещение">
+              <select
+                value={receiptId}
+                disabled={busy || receipts.loading}
+                onChange={(event) => {
+                  setReceiptId(event.target.value);
+                  setSelectedStaff([]);
+                }}
+              >
+                <option value="">Текущая смена</option>
+                {receipts.data.map((receipt) => (
+                  <option key={receipt.id} value={receipt.id}>
+                    {formatDateTime(receipt.created_at)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           {venueId && shift.loading && <Loader />}
           {venueId && shift.error && (
             <ErrorState error={shift.error} onRetry={shift.reload} compact />
@@ -155,7 +191,11 @@ export function ReviewsPage() {
           {venueId && !shift.loading && !shift.error && (
             <fieldset>
               <legend>
-                {orderId ? "Смена в момент заказа" : "Текущая смена"}
+                {orderId
+                  ? "Смена в момент заказа"
+                  : receiptId
+                    ? "Смена в момент посещения"
+                    : "Текущая смена"}
               </legend>
               {shift.data?.length ? (
                 shift.data.map((employee) => (

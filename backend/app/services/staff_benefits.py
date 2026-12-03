@@ -140,6 +140,15 @@ class StaffBenefitService:
             policy = await self.repo.policy(staff_id)
             lot = await self.settle(user, staff, policy, current_time)
             await self.repo.flush()
+            unavailable_reason = None
+            if not eligible(user, staff):
+                unavailable_reason = "staff_inactive"
+            elif policy is None:
+                unavailable_reason = "policy_missing"
+            elif not policy.enabled:
+                unavailable_reason = "policy_disabled"
+            elif lot is not None and lot.remaining_points == 0:
+                unavailable_reason = "balance_exhausted"
             return {
                 "staff_id": staff_id,
                 "enabled": lot is not None,
@@ -148,6 +157,7 @@ class StaffBenefitService:
                 "item_ids": policy.item_ids if policy else [],
                 "balance_points": lot.remaining_points if lot else 0,
                 "expires_at": lot.expires_at if lot else None,
+                "unavailable_reason": unavailable_reason,
             }
 
     async def configure(

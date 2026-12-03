@@ -33,13 +33,14 @@ class ReceiptCreateCommand:
     user_id: UUID
     venue_id: UUID
     amount_minor: int
-    image_media_id: UUID
+    image_media_id: UUID | None
     receipt_number: str | None = None
     external_id: str | None = None
     fiscal_data: dict[str, Any] | None = None
     note: str | None = None
     source: ReceiptSource = ReceiptSource.MANUAL
     accrual_location_id: UUID | None = None
+    save_as_draft: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,7 @@ class ReceiptEditCommand:
     external_id: str | None
     fiscal_data: dict[str, Any]
     note: str | None
+    accrue_on_completion: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +94,13 @@ class ReceiptService:
             venue = await self._repository.get_venue(command.venue_id)
             if venue is None or not venue.is_active:
                 _validation("invalid_venue", "Активное заведение не найдено")
-            await self._validate_image(command.image_media_id, actor.user_id)
+            if command.save_as_draft:
+                if command.image_media_id is not None:
+                    _validation("invalid_draft", "Черновик сохраняется без фотографии")
+            elif command.image_media_id is None:
+                _validation("missing_photo", "Добавьте фотографию чека")
+            else:
+                await self._validate_image(command.image_media_id, actor.user_id)
             now = datetime.now(UTC)
             receipt = Receipt(
                 id=uuid4(),
@@ -100,6 +108,8 @@ class ReceiptService:
                 venue_id=venue.id,
                 amount_minor=command.amount_minor,
                 image_media_id=command.image_media_id,
+                is_draft=command.save_as_draft,
+                draft_location_id=command.accrual_location_id if command.save_as_draft else None,
                 source=command.source,
                 external_id=_clean(command.external_id),
                 receipt_number=_clean(command.receipt_number),
@@ -116,18 +126,8 @@ class ReceiptService:
                     command.accrual_location_id, command.venue_id
                 ):
                     _validation("invalid_location", "Выберите точку этого заведения")
-                if self._loyalty is None:
-                    raise RuntimeError("Receipt loyalty service is required")
-                purchase = await self._loyalty.confirm_purchase(
-                    actor,
-                    user_id=customer.id,
-                    purchase_amount_minor=command.amount_minor,
-                    stamps_to_add=0,
-                    idempotency_key=str(receipt.id),
-                    location_id=command.accrual_location_id,
-                    now=now,
-                )
-                receipt.loyalty_operation_id = purchase.operation_id
+                if not receipt.is_draft:
+                    await self._accrue(actor, receipt, command.accrual_location_id, now)
             revision = self._revision(
                 receipt,
                 staff_id,
@@ -141,7 +141,8 @@ class ReceiptService:
                 [receipt, revision, self._audit(actor, receipt, "receipt.created")]
             )
             await self._repository.flush()
-            await self._add_risk_flags(receipt, staff_id=staff_id, now=now)
+            if not receipt.is_draft:
+                await self._add_risk_flags(receipt, staff_id=staff_id, now=now)
             await self._repository.flush()
             return await self._view(receipt, actor=actor)
 
@@ -158,7 +159,7 @@ class ReceiptService:
         revision_key = f"receipt-edit:{actor.user_id}:{idempotency_key}"
         async with self._repository.transaction():
             receipt = await self._repository.get(receipt_id, for_update=True)
-            if receipt is None:
+            if receipt is None or not _can_access(actor, receipt):
                 _not_found()
             replay = await self._repository.get_revision_by_key(revision_key)
             if replay is not None:
@@ -167,12 +168,20 @@ class ReceiptService:
                 return await self._view(receipt, actor=actor, replay=True)
             if receipt.status is ReceiptStatus.CANCELLED:
                 _conflict("receipt_cancelled", "Отменённый чек нельзя изменять")
+            completing = receipt.is_draft and command.image_media_id is not None
+            location_id = receipt.draft_location_id
+            if command.accrue_on_completion and (not completing or location_id is None):
+                _validation("invalid_accrual", "Выберите черновик с точкой и добавьте фото")
+            if receipt.image_media_id is not None and command.image_media_id is None:
+                _validation("missing_photo", "Подтверждённый чек должен сохранить фотографию")
             if (
                 command.image_media_id is not None
                 and command.image_media_id != receipt.image_media_id
             ):
                 await self._validate_image(command.image_media_id, actor.user_id)
             changes = _changes(receipt, command)
+            if completing:
+                changes["is_draft"] = {"from": True, "to": False}
             if not changes:
                 _validation("receipt_unchanged", "Данные чека не изменились")
             receipt.image_media_id = command.image_media_id
@@ -182,6 +191,11 @@ class ReceiptService:
             receipt.note = _clean(command.note)
             receipt.current_revision += 1
             now = datetime.now(UTC)
+            if completing:
+                receipt.is_draft = False
+                receipt.draft_location_id = None
+                if command.accrue_on_completion and location_id is not None:
+                    await self._accrue(actor, receipt, location_id, now)
             self._repository.add_all(
                 [
                     self._revision(
@@ -194,12 +208,22 @@ class ReceiptService:
                         now=now,
                     ),
                     self._audit(
-                        actor, receipt, "receipt.edited", metadata={"fields": sorted(changes)}
+                        actor,
+                        receipt,
+                        "receipt.completed" if completing else "receipt.edited",
+                        metadata={"fields": sorted(changes)},
                     ),
                 ]
             )
-            if receipt.receipt_number and await self._repository.count_number(
-                receipt.receipt_number, excluding_id=receipt.id
+            if completing:
+                await self._repository.flush()
+                await self._add_risk_flags(receipt, staff_id=staff_id, now=now)
+            elif (
+                not receipt.is_draft
+                and receipt.receipt_number
+                and await self._repository.count_number(
+                    receipt.receipt_number, excluding_id=receipt.id
+                )
             ):
                 existing_codes = {
                     flag.code for flag in await self._repository.list_flags(receipt.id)
@@ -221,7 +245,7 @@ class ReceiptService:
         audit_key = f"receipt-cancel:{actor.user_id}:{idempotency_key}"
         async with self._repository.transaction():
             receipt = await self._repository.get(receipt_id, for_update=True)
-            if receipt is None:
+            if receipt is None or not _can_access(actor, receipt):
                 _not_found()
             replay = await self._repository.get_audit_by_key(audit_key)
             if replay is not None:
@@ -263,18 +287,35 @@ class ReceiptService:
             return await self._view(receipt, actor=actor)
 
     async def list(self, actor: Actor, *, limit: int) -> list[ReceiptView]:
-        _require_staff(actor, PermissionCode.RECEIPTS_READ)
+        staff_id = _require_staff(actor, PermissionCode.RECEIPTS_READ)
+        scope = None if actor.role in {Role.OWNER, Role.ADMIN} else staff_id
         return [
             await self._view(value, actor=actor)
-            for value in await self._repository.list_receipts(limit=limit)
+            for value in await self._repository.list_receipts(limit=limit, staff_id=scope)
         ]
 
     async def get(self, actor: Actor, receipt_id: UUID) -> ReceiptView:
         _require_staff(actor, PermissionCode.RECEIPTS_READ)
         receipt = await self._repository.get(receipt_id)
-        if receipt is None:
+        if receipt is None or not _can_access(actor, receipt):
             _not_found()
         return await self._view(receipt, actor=actor)
+
+    async def _accrue(
+        self, actor: Actor, receipt: Receipt, location_id: UUID, now: datetime
+    ) -> None:
+        if self._loyalty is None:
+            raise RuntimeError("Receipt loyalty service is required")
+        purchase = await self._loyalty.confirm_purchase(
+            actor,
+            user_id=receipt.user_id,
+            purchase_amount_minor=receipt.amount_minor,
+            stamps_to_add=0,
+            idempotency_key=str(receipt.id),
+            location_id=location_id,
+            now=now,
+        )
+        receipt.loyalty_operation_id = purchase.operation_id
 
     async def _validate_image(self, media_id: UUID, actor_user_id: UUID) -> None:
         media = await self._repository.get_media(media_id)
@@ -411,6 +452,10 @@ def _hash(command: ReceiptCreateCommand | ReceiptEditCommand) -> str:
     payload = asdict(command)
     if isinstance(command, ReceiptCreateCommand) and command.accrual_location_id is None:
         payload.pop("accrual_location_id", None)
+    if isinstance(command, ReceiptCreateCommand) and not command.save_as_draft:
+        payload.pop("save_as_draft")
+    if isinstance(command, ReceiptEditCommand) and not command.accrue_on_completion:
+        payload.pop("accrue_on_completion")
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
     ).hexdigest()
@@ -425,6 +470,13 @@ def _require_staff(actor: Actor, permission: PermissionCode) -> UUID:
     if actor.staff_member_id is None or not actor.can(permission):
         raise AppError(code="forbidden", message="Недостаточно прав", status_code=403)
     return actor.staff_member_id
+
+
+def _can_access(actor: Actor, receipt: Receipt) -> bool:
+    return (
+        actor.role in {Role.OWNER, Role.ADMIN}
+        or actor.staff_member_id == receipt.created_by_staff_id
+    )
 
 
 def _validation(code: str, message: str) -> NoReturn:

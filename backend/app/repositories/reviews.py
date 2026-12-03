@@ -9,15 +9,16 @@ from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.access import StaffMember, User
 from app.models.content import Venue
 from app.models.engagement import PublicReview, ReviewShift
-from app.models.enums import ReviewStatus, Role, TipProfileStatus, UserStatus
+from app.models.enums import ReceiptStatus, ReviewStatus, Role, TipProfileStatus, UserStatus
 from app.models.orders import CustomerOrder, OrderSuborder
+from app.models.receipts import Receipt
 from app.models.staff import StaffTipProfile
 
 
@@ -74,6 +75,45 @@ class ReviewRepository:
                 .limit(1)
             ),
         )
+
+    @staticmethod
+    def _completed_receipts(user_id: UUID, venue_id: UUID) -> tuple[ColumnElement[bool], ...]:
+        return (
+            Receipt.user_id == user_id,
+            Receipt.venue_id == venue_id,
+            Receipt.status == ReceiptStatus.ACTIVE,
+            Receipt.is_draft.is_(False),
+        )
+
+    async def receipts_for_review(
+        self, user_id: UUID, venue_id: UUID
+    ) -> list[tuple[UUID, datetime]]:
+        rows = await self._session.execute(
+            select(Receipt.id, Receipt.created_at)
+            .where(
+                *self._completed_receipts(user_id, venue_id),
+                ~select(PublicReview.id).where(PublicReview.receipt_id == Receipt.id).exists(),
+            )
+            .order_by(Receipt.created_at.desc())
+            .limit(20)
+        )
+        return [(receipt_id, created_at) for receipt_id, created_at in rows]
+
+    async def receipt_time(
+        self, receipt_id: UUID, user_id: UUID, venue_id: UUID, *, lock: bool = False
+    ) -> datetime | None:
+        statement = select(Receipt.created_at).where(
+            *self._completed_receipts(user_id, venue_id), Receipt.id == receipt_id
+        )
+        if lock:
+            statement = statement.with_for_update()
+        return cast(datetime | None, await self._session.scalar(statement))
+
+    async def has_receipt_review(self, receipt_id: UUID) -> bool:
+        result = await self._session.scalar(
+            select(PublicReview.id).where(PublicReview.receipt_id == receipt_id).limit(1)
+        )
+        return result is not None
 
     async def shifts(self, venue_id: UUID) -> list[ReviewShift]:
         return list(
@@ -146,20 +186,6 @@ class ReviewRepository:
                 execution_options={"populate_existing": True},
             )
         ).one()
-
-    async def order_matches(self, *, order_id: UUID, user_id: UUID, venue_id: UUID) -> bool:
-        return (
-            await self._session.scalar(
-                select(OrderSuborder.id)
-                .join(CustomerOrder, CustomerOrder.id == OrderSuborder.order_id)
-                .where(
-                    CustomerOrder.id == order_id,
-                    CustomerOrder.user_id == user_id,
-                    OrderSuborder.venue_id == venue_id,
-                )
-            )
-            is not None
-        )
 
     async def get(self, review_id: UUID, *, for_update: bool = False) -> PublicReview | None:
         statement = select(PublicReview).where(PublicReview.id == review_id)

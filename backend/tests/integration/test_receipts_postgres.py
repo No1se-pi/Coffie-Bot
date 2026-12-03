@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI, Request
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.routes.media import serve_media, serve_receipt_media
+from app.core.config import Settings
+from app.core.errors import AppError
 from app.models.access import StaffMember, User
 from app.models.audit import AuditEvent
 from app.models.cards import UserCard
 from app.models.content import Location, Venue
 from app.models.delivery import NotificationOutbox
+from app.models.engagement import PublicReview
 from app.models.enums import MediaStatus, PermissionCode, ReceiptSource, Role, UserStatus
 from app.models.loyalty import LoyaltyOperation, PointTransaction, UserLoyaltyState, Visit
 from app.models.loyalty_v2 import LoyaltyWallet, PointLot
@@ -21,6 +27,7 @@ from app.models.media import MediaFile
 from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag
 from app.repositories.loyalty import LoyaltyRepository
 from app.repositories.receipts import ReceiptRepository
+from app.repositories.reviews import ReviewRepository
 from app.security.rbac import Actor
 from app.services.loyalty import LoyaltyService
 from app.services.receipts import (
@@ -28,6 +35,7 @@ from app.services.receipts import (
     ReceiptEditCommand,
     ReceiptService,
 )
+from app.services.reviews import ReviewCreateCommand, ReviewService
 
 
 def _database_url() -> str:
@@ -55,8 +63,12 @@ def _actor(user_id: UUID, staff_id: UUID) -> Actor:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("with_accrual", [False, True])
-async def test_receipt_create_and_edit_are_idempotent_and_append_only(with_accrual: bool) -> None:
+@pytest.mark.parametrize("mode", ["documentary", "accrual", "draft"])
+async def test_receipt_create_and_edit_are_idempotent_and_append_only(
+    mode: str, tmp_path: Path
+) -> None:
+    with_accrual = mode != "documentary"
+    is_draft = mode == "draft"
     engine = create_async_engine(_database_url())
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     customer_id, staff_user_id, staff_id, venue_id, media_id = (uuid4() for _ in range(5))
@@ -135,9 +147,10 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(with_accru
         user_id=customer_id,
         venue_id=venue_id,
         amount_minor=20000 if with_accrual else 6_000_000,
-        image_media_id=media_id,
+        image_media_id=None if is_draft else media_id,
         source=ReceiptSource.MANUAL,
         accrual_location_id=location_id if with_accrual else None,
+        save_as_draft=is_draft,
     )
     async with sessions() as session:
         service = ReceiptService(
@@ -152,6 +165,33 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(with_accru
         assert created.flags == ()
         operation_id = created.receipt.loyalty_operation_id
         assert replay.receipt.loyalty_operation_id == operation_id
+        if is_draft:
+            assert replay.receipt.is_draft
+            assert operation_id is None
+        other_staff = _actor(uuid4(), uuid4())
+        with pytest.raises(AppError) as forbidden:
+            await service.get(other_staff, receipt_id)
+        assert forbidden.value.status_code == 404
+        assert await service.list(other_staff, limit=10) == []
+
+    if mode == "documentary":
+        image_path = tmp_path / "receipt" / f"{media_id}.jpg"
+        image_path.parent.mkdir()
+        image_path.write_bytes(b"test image bytes")
+        app = FastAPI()
+        app.state.settings = Settings(media_root=tmp_path)
+        request = Request(scope={"type": "http", "app": app})
+        async with sessions() as session:
+            owner = Actor(uuid4(), 0, uuid4(), Role.OWNER, uuid4(), frozenset(PermissionCode))
+            private = await serve_receipt_media(media_id, request, owner, session)
+            assert private.headers["cache-control"] == "private, no-store"
+            for operation in (
+                serve_media(media_id, request, session),
+                serve_receipt_media(media_id, request, other_staff, session),
+            ):
+                with pytest.raises(AppError) as forbidden_photo:
+                    await operation
+                assert forbidden_photo.value.status_code == 404
 
     edit_key = str(uuid4())
     edit = ReceiptEditCommand(
@@ -159,17 +199,39 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(with_accru
         receipt_number="F-42",
         external_id=None,
         fiscal_data={"shift": 7},
+        accrue_on_completion=is_draft,
         note="Добавлено после сверки",
     )
     async with sessions() as session:
-        service = ReceiptService(ReceiptRepository(session))
+        service = ReceiptService(
+            ReceiptRepository(session),
+            LoyaltyService(LoyaltyRepository(session, join_transaction=True)),
+        )
         changed = await service.edit(actor, receipt_id, edit, idempotency_key=edit_key)
         replay = await service.edit(actor, receipt_id, edit, idempotency_key=edit_key)
         assert changed.receipt.current_revision == 2
         assert replay.receipt.current_revision == 2
         assert replay.idempotent_replay is True
+        assert not replay.receipt.is_draft
+        operation_id = replay.receipt.loyalty_operation_id
         assert [item.revision for item in replay.revisions] == [1, 2]
 
+    if is_draft:
+        async with sessions() as session:
+            reviews = ReviewRepository(session)
+            assert [
+                item_id for item_id, _ in await reviews.receipts_for_review(customer_id, venue_id)
+            ] == [receipt_id]
+            assert await reviews.receipts_for_review(staff_user_id, venue_id) == []
+            user = Actor(customer_id, 0, uuid4(), Role.CUSTOMER, None, frozenset())
+            review = await ReviewService(reviews).create(
+                user,
+                ReviewCreateCommand(venue_id, 5, "Хорошее обслуживание", receipt_id=receipt_id),
+            )
+            assert review.review.receipt_id == receipt_id
+            assert await reviews.receipts_for_review(customer_id, venue_id) == []
+            await session.execute(delete(PublicReview).where(PublicReview.id == review.review.id))
+            await session.commit()
     async with sessions() as session, session.begin():
         flags = list(
             await session.scalars(

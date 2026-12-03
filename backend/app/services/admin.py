@@ -860,6 +860,10 @@ class AdminService:
         button_url: str | None,
         starts_at: datetime | None,
         ends_at: datetime | None,
+        material_type: str = "promotion",
+        organization_wide: bool = False,
+        pinned: bool = False,
+        display_order: int = 0,
         metadata: RequestMetadata = EMPTY_METADATA,
     ) -> Promotion:
         _validate_window(starts_at, ends_at)
@@ -879,6 +883,10 @@ class AdminService:
                 starts_at=starts_at,
                 ends_at=ends_at,
                 created_by_staff_id=actor.staff_member_id,
+                material_type=material_type,
+                organization_wide=organization_wide,
+                pinned=pinned,
+                display_order=display_order,
             )
             await self._require_media(image_media_id)
             self._repository.add(promotion)
@@ -911,6 +919,10 @@ class AdminService:
             "button_url",
             "starts_at",
             "ends_at",
+            "material_type",
+            "organization_wide",
+            "pinned",
+            "display_order",
         }
         _require_update_keys(updates, allowed)
         async with self._repository.transaction():
@@ -919,6 +931,11 @@ class AdminService:
                 _not_found("Promotion was not found")
             if promotion.status is PromotionStatus.ARCHIVED:
                 _conflict("archived_content", "Archived promotion cannot be changed")
+            if (
+                promotion.pricing_enabled
+                and updates.get("material_type", "promotion") != "promotion"
+            ):
+                _conflict("pricing_enabled", "Сначала отключите автоматическую скидку")
             starts_at = updates.get("starts_at", promotion.starts_at)
             ends_at = updates.get("ends_at", promotion.ends_at)
             _validate_window(starts_at, ends_at)

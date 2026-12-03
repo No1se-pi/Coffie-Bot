@@ -191,6 +191,12 @@ class Promotion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="valid_pricing_date_window",
         ),
         CheckConstraint("minimum_order_minor >= 0", name="non_negative_minimum_order"),
+        CheckConstraint(
+            "material_type IN ('promotion', 'news', 'greeting')", name="valid_material_type"
+        ),
+        CheckConstraint(
+            "NOT pricing_enabled OR material_type = 'promotion'", name="pricing_material_type"
+        ),
         UniqueConstraint("id", "venue_id", name="uq_promotions_id_venue"),
         Index("ix_promotions_status_window", "status", "starts_at", "ends_at"),
         Index("ix_promotions_venue_pricing", "venue_id", "pricing_enabled", "priority"),
@@ -215,6 +221,18 @@ class Promotion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    material_type: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="promotion", server_default="promotion"
+    )
+    organization_wide: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    pinned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_by_staff_id: Mapped[UUID] = mapped_column(
         ForeignKey("staff_members.id", ondelete="RESTRICT"),
         nullable=False,

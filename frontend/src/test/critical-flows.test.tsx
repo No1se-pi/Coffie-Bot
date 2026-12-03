@@ -1743,7 +1743,7 @@ describe("critical Mini App flows", () => {
     });
   });
 
-  it("edits promotions as static cards without a manual link", async () => {
+  it("edits publication type, placement and the optional link", async () => {
     const user = userEvent.setup();
     const promotion = {
       id: "promotion-1",
@@ -1775,17 +1775,25 @@ describe("critical Mini App flows", () => {
     expect(
       screen.getByRole("img", { name: "Предпросмотр обложки акции" }),
     ).toHaveClass("promotion-cover-preview");
-    expect(screen.queryByLabelText("Ссылка акции")).not.toBeInTheDocument();
-    expect(
-      screen.queryByLabelText("Надпись на кнопке"),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Ссылка HTTPS")).toHaveValue(
+      "https://example.com/old",
+    );
+    await user.selectOptions(screen.getByLabelText("Тип материала"), "news");
+    await user.click(screen.getByLabelText("Показывать во всех заведениях"));
+    await user.click(screen.getByLabelText("Закрепить в начале карусели"));
     await user.click(
-      screen.getByRole("button", { name: "Сохранить черновик" }),
+      screen.getByRole("button", { name: "Сохранить материал" }),
     );
 
     expect(save).toHaveBeenCalledWith(promotion, {
       title: "Летний напиток",
       text: "Попробуйте новинку",
+      material_type: "news",
+      organization_wide: true,
+      pinned: true,
+      display_order: 0,
+      button_label: "Старая кнопка",
+      button_url: "https://example.com/old",
       image_media_id: null,
       starts_at: null,
       ends_at: null,

@@ -104,12 +104,13 @@ class ReceiptRepository:
             )
         )
 
-    async def list_receipts(self, *, limit: int) -> list[Receipt]:
-        return list(
-            await self._session.scalars(
-                select(Receipt).order_by(Receipt.created_at.desc(), Receipt.id.desc()).limit(limit)
-            )
+    async def list_receipts(self, *, limit: int, staff_id: UUID | None = None) -> list[Receipt]:
+        statement = (
+            select(Receipt).order_by(Receipt.created_at.desc(), Receipt.id.desc()).limit(limit)
         )
+        if staff_id is not None:
+            statement = statement.where(Receipt.created_by_staff_id == staff_id)
+        return list(await self._session.scalars(statement))
 
     async def get_user(self, user_id: UUID) -> User | None:
         return cast(User | None, await self._session.scalar(select(User).where(User.id == user_id)))
@@ -141,7 +142,11 @@ class ReceiptRepository:
         user_id: UUID | None = None,
         amount_minor: int | None = None,
     ) -> int:
-        statement = select(func.count()).select_from(Receipt).where(Receipt.created_at >= since)
+        statement = (
+            select(func.count())
+            .select_from(Receipt)
+            .where(Receipt.created_at >= since, Receipt.is_draft.is_(False))
+        )
         if staff_id is not None:
             statement = statement.where(Receipt.created_by_staff_id == staff_id)
         if user_id is not None:

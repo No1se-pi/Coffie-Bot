@@ -835,10 +835,11 @@ export const coffeeApi = {
   createReceipt: (
     payload: {
       accrual_location_id?: string | null;
+      save_as_draft?: boolean;
       user_id: string;
       venue_id: string;
       amount_minor: number;
-      image_media_id: string;
+      image_media_id: string | null;
       receipt_number: string | null;
       external_id: string | null;
       fiscal_data: Record<string, unknown>;
@@ -860,6 +861,7 @@ export const coffeeApi = {
     id: string,
     payload: {
       image_media_id: string | null;
+      accrue_on_completion?: boolean;
       receipt_number: string | null;
       external_id: string | null;
       fiscal_data: Record<string, unknown>;
@@ -1736,12 +1738,19 @@ export const coffeeApi = {
   getReviewShiftEmployees: (
     venueId: string,
     orderId?: string,
+    receiptId?: string,
   ): Promise<ReviewShiftEmployee[]> =>
     isDemoMode
       ? Promise.resolve([])
       : request(
-          `/reviews/on-shift${queryString({ venue_id: venueId, order_id: orderId })}`,
+          `/reviews/on-shift${queryString({ venue_id: venueId, order_id: orderId, receipt_id: receiptId })}`,
         ),
+  getReviewReceipts: (
+    venueId: string,
+  ): Promise<Array<{ id: string; created_at: string }>> =>
+    isDemoMode
+      ? Promise.resolve([])
+      : request(`/reviews/receipts${queryString({ venue_id: venueId })}`),
   getReviewShifts: (venueId: string): Promise<ReviewShift[]> =>
     request(`/admin/review-shifts${queryString({ venue_id: venueId })}`),
   saveReviewShift: ({ id, ...shift }: ReviewShift): Promise<ReviewShift> =>
@@ -1753,6 +1762,7 @@ export const coffeeApi = {
     staff_ids?: string[];
     venue_id: string;
     order_id: string | null;
+    receipt_id?: string | null;
     employee_staff_id: string | null;
     rating: number;
     text: string;

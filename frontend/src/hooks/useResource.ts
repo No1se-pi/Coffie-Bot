@@ -12,27 +12,35 @@ export function useResource<T>(
   dependencies: readonly unknown[] = [],
 ): ResourceState<T> {
   const loaderRef = useRef(loader);
+  const requestId = useRef(0);
   loaderRef.current = loader;
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
   const reload = useCallback(async () => {
+    const currentRequest = ++requestId.current;
     setLoading(true);
     setError(null);
     try {
-      setData(await loaderRef.current());
+      const result = await loaderRef.current();
+      if (currentRequest === requestId.current) setData(result);
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason : new Error("Неизвестная ошибка"),
-      );
+      if (currentRequest === requestId.current) {
+        setError(
+          reason instanceof Error ? reason : new Error("Неизвестная ошибка"),
+        );
+      }
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void reload();
+    return () => {
+      requestId.current += 1;
+    };
     // The caller controls reload boundaries with explicit dependency values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, ...dependencies]);

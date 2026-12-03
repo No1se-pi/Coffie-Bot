@@ -132,7 +132,8 @@ else
 fi
 
 if [ "$old_commit" != "$target_commit" ]; then
-    git merge --ff-only "origin/$BRANCH"
+    # Tracked configuration is mounted read-only and read by the application user.
+    (umask 022; git merge --ff-only "origin/$BRANCH")
 else
     printf '%s\n' "Checkout is already up to date."
 fi

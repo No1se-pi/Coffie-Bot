@@ -91,6 +91,8 @@ class PromotionResponse(ApiSchema):
     venue_id: UUID
     title: str
     text: str
+    material_type: str
+    pricing_enabled: bool
     image_url: str | None = None
     button_label: str | None
     button_url: str | None
@@ -257,6 +259,8 @@ def promotions_response(items: list[Promotion]) -> PromotionListResponse:
             venue_id=item.venue_id,
             title=item.title,
             text=item.body,
+            material_type=item.material_type,
+            pricing_enabled=item.pricing_enabled,
             image_url=_media_url(item.image_media_id),
             button_label=item.button_label,
             button_url=item.button_url,

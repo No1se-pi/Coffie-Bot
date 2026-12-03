@@ -48,14 +48,30 @@ class ShiftOutput(BaseModel):
     staff_ids: list[UUID]
 
 
+class ReviewReceipt(BaseModel):
+    id: UUID
+    created_at: datetime
+
+
+@router.get("/reviews/receipts", response_model=list[ReviewReceipt])
+async def review_receipts(
+    actor: CurrentActor, session: DatabaseSession, venue_id: UUID
+) -> list[ReviewReceipt]:
+    records = await _service(session).receipts_for_review(actor, venue_id)
+    return [
+        ReviewReceipt(id=receipt_id, created_at=created_at) for receipt_id, created_at in records
+    ]
+
+
 @router.get("/reviews/on-shift")
 async def review_shift_staff(
     actor: CurrentActor,
     session: DatabaseSession,
     venue_id: UUID,
     order_id: UUID | None = None,
+    receipt_id: UUID | None = None,
 ) -> list[dict[str, str]]:
-    return await _service(session).on_shift(actor, venue_id, order_id)
+    return await _service(session).on_shift(actor, venue_id, order_id, receipt_id)
 
 
 @router.get("/admin/review-shifts", response_model=list[ShiftOutput])
@@ -111,6 +127,7 @@ async def create_review(
         ReviewCreateCommand(
             venue_id=payload.venue_id,
             order_id=payload.order_id,
+            receipt_id=payload.receipt_id,
             employee_staff_id=payload.employee_staff_id,
             rating=payload.rating,
             text=payload.text,

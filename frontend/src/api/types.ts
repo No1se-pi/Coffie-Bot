@@ -265,11 +265,18 @@ export interface Reward {
   qr_payload?: string | null;
 }
 
+export type PromotionMaterialType = "promotion" | "news" | "greeting";
+
 export interface Promotion {
   id: string;
   venue_id?: string;
   title: string;
   text: string;
+  material_type?: PromotionMaterialType;
+  organization_wide?: boolean;
+  pinned?: boolean;
+  display_order?: number;
+  pricing_enabled?: boolean;
   image_url?: string | null;
   image_media_id?: string | null;
   button_label?: string | null;
@@ -286,6 +293,12 @@ export interface PromotionDraft {
   venue_id?: string;
   title: string;
   text: string;
+  material_type?: PromotionMaterialType;
+  organization_wide?: boolean;
+  pinned?: boolean;
+  display_order?: number;
+  button_label?: string | null;
+  button_url?: string | null;
   image_media_id?: string | null;
   starts_at?: string | null;
   ends_at?: string | null;
@@ -644,6 +657,8 @@ export interface CourierOption {
 
 export interface Receipt {
   loyalty_operation_id?: string | null;
+  is_draft?: boolean;
+  draft_accrual_available?: boolean;
   id: string;
   user_id: string;
   customer_name: string;
@@ -1216,6 +1231,7 @@ export interface ReviewShiftEmployee {
 
 export interface PublicReview {
   reviewed_staff?: Array<{ id: string; name: string }>;
+  receipt_id?: string | null;
   id: string;
   venue_id: string;
   venue_name: string;
@@ -1350,6 +1366,12 @@ export interface BulkBonusResult {
   }>;
 }
 export interface StaffBenefits {
+  unavailable_reason?:
+    | "staff_inactive"
+    | "policy_missing"
+    | "policy_disabled"
+    | "balance_exhausted"
+    | null;
   staff_id?: string | null;
   enabled: boolean;
   monthly_points: number;

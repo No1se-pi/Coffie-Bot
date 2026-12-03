@@ -26,6 +26,7 @@ class ReviewCreateCommand:
     employee_staff_id: UUID | None = None
     author_display_name: str | None = None
     staff_ids: tuple[UUID, ...] = ()
+    receipt_id: UUID | None = None
 
 
 class ReviewService:
@@ -33,16 +34,42 @@ class ReviewService:
         self._repository = repository
 
     async def on_shift(
-        self, actor: Actor, venue_id: UUID, order_id: UUID | None
+        self, actor: Actor, venue_id: UUID, order_id: UUID | None, receipt_id: UUID | None = None
     ) -> list[dict[str, str]]:
+        instant = await self._visit_time(actor, venue_id, order_id, receipt_id)
+        ids = await self._repository.assigned_staff(venue_id, instant)
+        return await self._repository.employee_cards(ids)
+
+    async def receipts_for_review(
+        self, actor: Actor, venue_id: UUID
+    ) -> list[tuple[UUID, datetime]]:
+        return await self._repository.receipts_for_review(actor.user_id, venue_id)
+
+    async def _visit_time(
+        self,
+        actor: Actor,
+        venue_id: UUID,
+        order_id: UUID | None,
+        receipt_id: UUID | None,
+        *,
+        lock_receipt: bool = False,
+    ) -> datetime:
+        if order_id is not None and receipt_id is not None:
+            _validation("invalid_visit", "Выберите один заказ или чек")
         instant = datetime.now(UTC)
         if order_id is not None:
             ordered_at = await self._repository.order_time(order_id, actor.user_id, venue_id)
             if ordered_at is None:
                 _not_found("Заказ не найден")
             instant = ordered_at
-        ids = await self._repository.assigned_staff(venue_id, instant)
-        return await self._repository.employee_cards(ids)
+        if receipt_id is not None:
+            receipt_at = await self._repository.receipt_time(
+                receipt_id, actor.user_id, venue_id, lock=lock_receipt
+            )
+            if receipt_at is None:
+                _not_found("Чек не найден")
+            instant = receipt_at
+        return instant
 
     async def shifts(self, actor: Actor, venue_id: UUID) -> list[ReviewShift]:
         _require_manage(actor)
@@ -105,13 +132,11 @@ class ReviewService:
             venue = await self._repository.get_venue(command.venue_id)
             if user is None or venue is None or venue.archived_at is not None:
                 _not_found("Заведение или профиль не найден")
-            if command.order_id is not None and not await self._repository.order_matches(
-                order_id=command.order_id,
-                user_id=actor.user_id,
-                venue_id=command.venue_id,
-            ):
-                # Neutral error prevents order ID probing and enforces ownership.
-                _not_found("Заказ не найден")
+            instant = await self._visit_time(
+                actor, command.venue_id, command.order_id, command.receipt_id, lock_receipt=True
+            )
+            if command.receipt_id and await self._repository.has_receipt_review(command.receipt_id):
+                raise AppError(code="duplicate_review", message="Чек уже оценён", status_code=409)
             employee = None
             if command.employee_staff_id is not None:
                 employee = await self._repository.get_employee(command.employee_staff_id)
@@ -120,7 +145,8 @@ class ReviewService:
             display_name = " ".join((command.author_display_name or user.first_name).split())[:128]
             reviewed_staff: list[dict[str, str]] = []
             if command.staff_ids:
-                shift_cards = await self.on_shift(actor, command.venue_id, command.order_id)
+                ids = await self._repository.assigned_staff(command.venue_id, instant)
+                shift_cards = await self._repository.employee_cards(ids)
                 selected = {str(value) for value in command.staff_ids}
                 reviewed_staff = [
                     {"id": card["id"], "name": card["name"]}
@@ -133,6 +159,7 @@ class ReviewService:
                 id=uuid4(),
                 user_id=actor.user_id,
                 order_id=command.order_id,
+                receipt_id=command.receipt_id,
                 venue_id=command.venue_id,
                 employee_staff_id=command.employee_staff_id,
                 reviewed_staff=reviewed_staff,

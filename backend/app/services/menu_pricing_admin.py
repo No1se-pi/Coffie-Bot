@@ -268,6 +268,8 @@ class MenuPricingAdminService:
             promotion = await self._repository.get_promotion(promotion_id, for_update=True)
             if promotion is None:
                 self._not_found("Promotion was not found")
+            if command.pricing_enabled and promotion.material_type != "promotion":
+                self._conflict("invalid_promotion_type", "У новостей и поздравлений нет скидок")
             await self._require_categories(command.category_ids, venue_id=promotion.venue_id)
             await self._require_items(command.menu_item_ids, venue_id=promotion.venue_id)
             promotion.pricing_enabled = command.pricing_enabled

@@ -1,7 +1,7 @@
 """Transport for employee benefit configuration and purchases."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header
@@ -33,6 +33,9 @@ class BenefitView(BaseModel):
     item_ids: list[UUID] = Field(default_factory=list)
     balance_points: int = 0
     expires_at: datetime | None = None
+    unavailable_reason: (
+        Literal["staff_inactive", "policy_missing", "policy_disabled", "balance_exhausted"] | None
+    ) = None
 
 
 class BenefitConfiguration(BaseModel):

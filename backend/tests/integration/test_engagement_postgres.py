@@ -15,7 +15,7 @@ from app.core.errors import AppError
 from app.models.access import StaffMember, User
 from app.models.audit import AuditEvent
 from app.models.cards import UserCard
-from app.models.content import MenuCategory, MenuItem, Venue
+from app.models.content import MenuCategory, MenuItem, Promotion, Venue
 from app.models.delivery import NotificationOutbox
 from app.models.engagement import (
     BulkBonusBatch,
@@ -35,17 +35,21 @@ from app.models.enums import (
     LoyaltyOperationType,
     PaymentMethod,
     PermissionCode,
+    PromotionStatus,
     ReviewStatus,
     Role,
     UserStatus,
 )
 from app.models.loyalty import LoyaltyOperation, PointTransaction, UserLoyaltyState
 from app.models.loyalty_v2 import LoyaltyWallet, PointLot
+from app.repositories.admin import AdminRepository
 from app.repositories.bulk_bonus import BulkBonusRepository
 from app.repositories.delivery import NotificationJob
+from app.repositories.public import PublicRepository
 from app.repositories.reviews import ReviewRepository
 from app.repositories.subscriptions import SubscriptionRepository
 from app.security.rbac import Actor
+from app.services.admin import AdminService
 from app.services.bulk_bonus import BulkBonusCommand, BulkBonusService
 from app.services.notifications import render_notification
 from app.services.reviews import ReviewCreateCommand, ReviewService
@@ -68,6 +72,80 @@ def _actor(user_id: UUID, staff_id: UUID, role: Role) -> Actor:
         staff_member_id=staff_id,
         permissions=frozenset(PermissionCode),
     )
+
+
+@pytest.mark.asyncio
+async def test_news_publication_scope_priority_and_expiry() -> None:
+    engine = create_async_engine(_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    owner_id, staff_id, first_venue, second_venue = (uuid4() for _ in range(4))
+    now = datetime.now(UTC)
+    async with sessions() as session, session.begin():
+        session.add(User(id=owner_id, first_name="Editor", status=UserStatus.ACTIVE))
+        session.add_all(
+            Venue(id=venue_id, slug=venue_id.hex, name=name, is_active=True)
+            for venue_id, name in ((first_venue, "First"), (second_venue, "Second"))
+        )
+        await session.flush()
+        session.add(StaffMember(id=staff_id, user_id=owner_id, role=Role.OWNER))
+        session.add_all(
+            [
+                Promotion(
+                    venue_id=second_venue,
+                    title="Local",
+                    body="Local content",
+                    created_by_staff_id=staff_id,
+                    status=PromotionStatus.PUBLISHED,
+                ),
+                Promotion(
+                    venue_id=first_venue,
+                    title="Expired",
+                    body="Expired content",
+                    created_by_staff_id=staff_id,
+                    status=PromotionStatus.PUBLISHED,
+                    organization_wide=True,
+                    ends_at=now - timedelta(minutes=1),
+                ),
+            ]
+        )
+    try:
+        async with sessions() as session:
+            actor = _actor(owner_id, staff_id, Role.OWNER)
+            service = AdminService(repository=AdminRepository(session))
+            news = await service.create_promotion(
+                actor=actor,
+                venue_id=first_venue,
+                title="News",
+                body="Information",
+                image_media_id=None,
+                button_label=None,
+                button_url=None,
+                starts_at=None,
+                ends_at=now + timedelta(minutes=10),
+                material_type="news",
+                organization_wide=True,
+                pinned=True,
+            )
+            assert news.status is PromotionStatus.DRAFT
+            assert not news.pricing_enabled
+            await service.publish_promotion(actor=actor, promotion_id=news.id, now=now)
+            public = PublicRepository(session)
+            items = await public.list_promotions(active=True, venue_id=second_venue, now=now)
+            assert [item.title for item in items] == ["News", "Local"]
+            visible_later = await public.list_promotions(
+                active=True, venue_id=second_venue, now=now + timedelta(minutes=11)
+            )
+            assert [item.title for item in visible_later] == ["Local"]
+    finally:
+        async with sessions() as session, session.begin():
+            await session.execute(delete(AuditEvent).where(AuditEvent.actor_user_id == owner_id))
+            await session.execute(
+                delete(Promotion).where(Promotion.created_by_staff_id == staff_id)
+            )
+            await session.execute(delete(StaffMember).where(StaffMember.id == staff_id))
+            await session.execute(delete(User).where(User.id == owner_id))
+            await session.execute(delete(Venue).where(Venue.id.in_([first_venue, second_venue])))
+        await engine.dispose()
 
 
 @pytest.mark.asyncio

@@ -55,6 +55,7 @@ async def create_receipt(
             note=payload.note,
             source=payload.source,
             accrual_location_id=payload.accrual_location_id,
+            save_as_draft=payload.save_as_draft,
         ),
         idempotency_key=str(idempotency_key),
     )
@@ -95,6 +96,7 @@ async def edit_receipt(
             external_id=payload.external_id,
             fiscal_data=payload.fiscal_data,
             note=payload.note,
+            accrue_on_completion=payload.accrue_on_completion,
         ),
         idempotency_key=str(idempotency_key),
     )

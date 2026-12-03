@@ -219,8 +219,19 @@ export function HomePage() {
                       <img src={promotion.image_url} alt="" />
                     )}
                     <div className="promo-card__body">
-                      <Badge tone="accent">Акция</Badge>
+                      <Badge tone="accent">
+                        {promotion.material_type === "news"
+                          ? "Новость"
+                          : promotion.material_type === "greeting"
+                            ? "Поздравление"
+                            : promotion.pricing_enabled
+                              ? "Спецпредложение"
+                              : "Акция"}
+                      </Badge>
                       <h3>{promotion.title}</h3>
+                      {promotion.text.length > 160 && (
+                        <p>{promotion.text.slice(0, 157).trimEnd()}…</p>
+                      )}
                       <details>
                         <summary>Подробнее</summary>
                         <p>{promotion.text}</p>
@@ -906,7 +917,11 @@ export function MenuPage() {
       )}
       {employee && benefits.data && !benefits.data.enabled && (
         <p className="muted">
-          Бонусы сотрудника не подключены. Настроить их может владелец.
+          {benefits.data.unavailable_reason === "staff_inactive"
+            ? "Доступ сотрудника приостановлен."
+            : benefits.data.unavailable_reason === "policy_disabled"
+              ? "Владелец отключил бонусы сотрудника."
+              : "Бонусы сотрудника не подключены. Настроить их может владелец."}
         </p>
       )}
       {employee && benefits.error && (
@@ -1056,10 +1071,13 @@ export function MenuPage() {
                     </Button>
                     {benefits.data?.enabled &&
                       (benefits.data.all_items ||
-                        benefits.data.item_ids.includes(item.id)) && (
+                      benefits.data.item_ids.includes(item.id) ? (
                         <Button
                           variant="secondary"
-                          disabled={benefits.data.balance_points === 0}
+                          disabled={
+                            benefits.data.balance_points <
+                            Math.ceil(item.price_minor / 100)
+                          }
                           onClick={() => {
                             setBenefitMode(true);
                             setSelectedModifiers({});
@@ -1068,9 +1086,18 @@ export function MenuPage() {
                             setConfiguring(item);
                           }}
                         >
-                          За бонусы сотрудника
+                          {benefits.data.balance_points === 0
+                            ? "Лимит бонусов исчерпан"
+                            : benefits.data.balance_points <
+                                Math.ceil(item.price_minor / 100)
+                              ? "Недостаточно бонусов сотрудника"
+                              : "За бонусы сотрудника"}
                         </Button>
-                      )}
+                      ) : (
+                        <small className="muted">
+                          Позиция вне программы сотрудников
+                        </small>
+                      ))}
                     {item.points_price && (
                       <Button
                         className="menu-card__points-button"

@@ -48,7 +48,9 @@ class PublicReview(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     __table_args__ = (
         CheckConstraint("rating BETWEEN 1 AND 5", name="rating_between_1_and_5"),
+        CheckConstraint("order_id IS NULL OR receipt_id IS NULL", name="single_purchase"),
         UniqueConstraint("user_id", "order_id", name="user_order_review"),
+        UniqueConstraint("user_id", "receipt_id", name="user_receipt_review"),
         Index("ix_public_reviews_public", "status", "created_at"),
         Index("ix_public_reviews_user_created", "user_id", "created_at"),
         Index("ix_public_reviews_venue_created", "venue_id", "created_at"),
@@ -58,6 +60,7 @@ class PublicReview(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     order_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("customer_orders.id", ondelete="RESTRICT")
     )
+    receipt_id: Mapped[UUID | None] = mapped_column(ForeignKey("receipts.id"))
     venue_id: Mapped[UUID] = mapped_column(ForeignKey("venues.id", ondelete="RESTRICT"))
     employee_staff_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("staff_members.id", ondelete="SET NULL")

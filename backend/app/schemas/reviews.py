@@ -16,6 +16,7 @@ class ApiSchema(BaseModel):
 class ReviewCreateRequest(ApiSchema):
     venue_id: UUID
     order_id: UUID | None = None
+    receipt_id: UUID | None = None
     employee_staff_id: UUID | None = None
     staff_ids: set[UUID] = Field(default_factory=set, max_length=30)
     rating: int = Field(ge=1, le=5)
@@ -38,6 +39,7 @@ class ReviewResponse(ApiSchema):
     venue_id: UUID
     venue_name: str
     order_id: UUID | None
+    receipt_id: UUID | None = None
     employee_staff_id: UUID | None
     employee_name: str | None
     reviewed_staff: list[dict[str, str]] = Field(default_factory=list)
@@ -61,6 +63,7 @@ def review_response(record: ReviewRecord, *, include_moderation: bool) -> Review
         venue_id=value.venue_id,
         venue_name=record.venue_name,
         order_id=value.order_id,
+        receipt_id=value.receipt_id if include_moderation else None,
         employee_staff_id=value.employee_staff_id,
         employee_name=record.employee_name,
         reviewed_staff=value.reviewed_staff if include_moderation else [],

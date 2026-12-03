@@ -18,7 +18,8 @@ class ReceiptCreateRequest(ApiSchema):
     user_id: UUID
     venue_id: UUID
     amount_minor: int = Field(gt=0, le=1_000_000_000)
-    image_media_id: UUID
+    image_media_id: UUID | None
+    save_as_draft: bool = False
     accrual_location_id: UUID | None = None
     receipt_number: str | None = Field(default=None, max_length=160)
     external_id: str | None = Field(default=None, max_length=160)
@@ -29,6 +30,7 @@ class ReceiptCreateRequest(ApiSchema):
 
 class ReceiptEditRequest(ApiSchema):
     image_media_id: UUID | None
+    accrue_on_completion: bool = False
     receipt_number: str | None = Field(default=None, max_length=160)
     external_id: str | None = Field(default=None, max_length=160)
     fiscal_data: dict[str, Any] = Field(default_factory=dict)
@@ -62,6 +64,8 @@ class ReceiptResponse(ApiSchema):
     amount_minor: int
     image_media_id: UUID | None
     loyalty_operation_id: UUID | None = None
+    is_draft: bool
+    draft_accrual_available: bool
     source: ReceiptSource
     external_id: str | None
     receipt_number: str | None
@@ -91,6 +95,8 @@ def receipt_response(value: ReceiptView) -> ReceiptResponse:
         amount_minor=item.amount_minor,
         image_media_id=item.image_media_id,
         loyalty_operation_id=item.loyalty_operation_id,
+        is_draft=item.is_draft,
+        draft_accrual_available=item.is_draft and item.draft_location_id is not None,
         source=item.source,
         external_id=item.external_id,
         receipt_number=item.receipt_number,

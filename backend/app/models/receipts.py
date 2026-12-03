@@ -51,6 +51,9 @@ class ReceiptRiskSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class Receipt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "receipts"
+    loyalty_operation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("loyalty_operations.id"), unique=True
+    )
     __table_args__ = (
         UniqueConstraint("created_by_staff_id", "idempotency_key", name="staff_idempotency"),
         UniqueConstraint("source", "external_id", name="source_external_id"),

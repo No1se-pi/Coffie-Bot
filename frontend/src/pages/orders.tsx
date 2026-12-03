@@ -736,6 +736,13 @@ export function OrderDetailPage() {
                   <strong>{formatMoney(line.total_minor)}</strong>
                 </div>
               ))}
+              {resource.data?.status === "delivered" && (
+                <Link
+                  to={`/reviews?order=${resource.data.id}&venue=${suborder.venue_id}`}
+                >
+                  Оценить обслуживание
+                </Link>
+              )}
             </Panel>
           ))}
           <Panel>

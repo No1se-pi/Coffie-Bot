@@ -41,6 +41,15 @@ class Venue(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """
 
     __tablename__ = "venues"
+    redemption_percent_override: Mapped[int | None] = mapped_column(
+        Integer,
+        CheckConstraint(
+            "redemption_percent_override BETWEEN 0 AND 100", name="valid_redemption_override"
+        ),
+    )
+    online_orders_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     __table_args__ = (
         CheckConstraint(
             "loyalty_accrual_basis_points BETWEEN 0 AND 10000",

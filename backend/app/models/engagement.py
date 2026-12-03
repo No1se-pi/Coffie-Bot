@@ -6,6 +6,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,10 +27,25 @@ from app.db.types import enum_type
 from app.models.enums import BulkBonusStatus, PassStatus, PaymentMethod, ReviewStatus
 
 
+class ReviewShift(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "review_shifts"
+    __table_args__ = (
+        CheckConstraint("ends_at > starts_at", name="valid_window"),
+        Index("ix_review_shifts_venue_time", "venue_id", "starts_at"),
+    )
+    venue_id: Mapped[UUID] = mapped_column(ForeignKey("venues.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    staff_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+
+
 class PublicReview(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Customer-authored review; only approved rows are publicly visible."""
 
     __tablename__ = "public_reviews"
+    reviewed_staff: Mapped[list[dict[str, str]]] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'")
+    )
     __table_args__ = (
         CheckConstraint("rating BETWEEN 1 AND 5", name="rating_between_1_and_5"),
         UniqueConstraint("user_id", "order_id", name="user_order_review"),
@@ -248,6 +265,7 @@ class BulkBonusBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         enum_type(BulkBonusStatus, name="bulk_bonus_status", length=16), nullable=False
     )
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    guest_message: Mapped[str | None] = mapped_column(Text)
     points_per_user: Mapped[int] = mapped_column(BigInteger, nullable=False)
     recipient_count: Mapped[int] = mapped_column(Integer, nullable=False)
     total_points: Mapped[int] = mapped_column(BigInteger, nullable=False)

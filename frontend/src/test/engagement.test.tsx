@@ -264,6 +264,7 @@ describe("engagement workflows", () => {
       recipient_count: 1,
       total_points: 30,
       preview_hash: "a".repeat(64),
+      notification_text: "Начислено: 30",
     };
     vi.spyOn(coffeeApi, "previewBulkBonus").mockResolvedValue(preview);
     const confirm = vi.spyOn(coffeeApi, "confirmBulkBonus").mockResolvedValue({
@@ -289,7 +290,8 @@ describe("engagement workflows", () => {
     );
     await user.clear(screen.getByLabelText("Баллов каждому"));
     await user.type(screen.getByLabelText("Баллов каждому"), "30");
-    await user.type(screen.getByLabelText("Причина"), "Компенсация");
+    await user.type(screen.getByLabelText("Служебная причина"), "Компенсация");
+    await user.type(screen.getByLabelText("Сообщение гостю"), "С праздником!");
     await user.click(screen.getByRole("button", { name: "Рассчитать" }));
     expect(await screen.findByText(/Получателей:/)).toBeInTheDocument();
     await user.click(
@@ -297,7 +299,10 @@ describe("engagement workflows", () => {
     );
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(confirm.mock.calls[0]?.[0]).toEqual(
-      expect.objectContaining({ preview_hash: "a".repeat(64) }),
+      expect.objectContaining({
+        preview_hash: "a".repeat(64),
+        guest_message: "С праздником!",
+      }),
     );
   });
 });

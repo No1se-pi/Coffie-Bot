@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.access import User
 from app.models.audit import AuditEvent
-from app.models.content import Venue
+from app.models.content import Location, Venue
 from app.models.media import MediaFile
 from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag, ReceiptRiskSettings
 
@@ -22,6 +22,26 @@ from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag, Recei
 class ReceiptRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def location_belongs_to_venue(self, location_id: UUID, venue_id: UUID) -> bool:
+        return bool(
+            await self._session.scalar(
+                select(Location.id).where(
+                    Location.id == location_id,
+                    Location.venue_id == venue_id,
+                    Location.is_active.is_(True),
+                )
+            )
+        )
+
+    async def has_staff_photo(self, media_id: UUID, staff_id: UUID) -> bool:
+        return bool(
+            await self._session.scalar(
+                select(Receipt.id)
+                .where(Receipt.image_media_id == media_id, Receipt.created_by_staff_id == staff_id)
+                .limit(1)
+            )
+        )
 
     def transaction(self) -> AbstractAsyncContextManager[None]:
         return self._transaction()

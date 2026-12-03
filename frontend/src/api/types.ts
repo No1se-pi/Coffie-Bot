@@ -53,12 +53,16 @@ export interface Venue {
 }
 
 export interface AdminVenue extends Venue {
+  redemption_percent_override?: number | null;
+  online_orders_enabled?: boolean;
   logo_media_id: string | null;
   active: boolean;
   archived_at: string | null;
 }
 
 export interface AdminVenueDraft {
+  redemption_percent_override?: number | null;
+  online_orders_enabled?: boolean;
   slug: string;
   name: string;
   description: string | null;
@@ -199,6 +203,7 @@ export interface AdminCustomerBirthday {
 }
 
 export interface CardData {
+  phone_qr_reminder?: string | null;
   user_id: string;
   display_name: string;
   qr_payload: string;
@@ -638,6 +643,7 @@ export interface CourierOption {
 }
 
 export interface Receipt {
+  loyalty_operation_id?: string | null;
   id: string;
   user_id: string;
   customer_name: string;
@@ -1194,7 +1200,22 @@ export interface AdjustmentPreview {
 
 export type ReviewStatus = "pending" | "approved" | "rejected" | "hidden";
 
+export interface ReviewShift {
+  id: string;
+  venue_id: string;
+  starts_at: string;
+  ends_at: string;
+  staff_ids: string[];
+}
+
+export interface ReviewShiftEmployee {
+  id: string;
+  name: string;
+  photo_url: string;
+}
+
 export interface PublicReview {
+  reviewed_staff?: Array<{ id: string; name: string }>;
   id: string;
   venue_id: string;
   venue_name: string;
@@ -1279,10 +1300,28 @@ export interface PassUsage {
   replay: boolean;
 }
 
+export interface BroadcastDraft {
+  title: string;
+  message: string;
+  audience: {
+    mode: "all_active" | "without_phone" | "selected";
+    user_ids: string[];
+  };
+}
+
+export interface BroadcastRecord extends BroadcastDraft {
+  id: string;
+  status: string;
+  success_count: number;
+  failure_count: number;
+  skipped_count: number;
+}
+
 export interface BulkBonusDraft {
   customer_ids: string[];
   points_per_user: number;
   reason: string;
+  guest_message?: string | null;
   venue_id: string | null;
 }
 
@@ -1290,6 +1329,7 @@ export interface BulkBonusPreview extends BulkBonusDraft {
   recipient_count: number;
   total_points: number;
   preview_hash: string;
+  notification_text: string;
 }
 
 export interface BulkBonusResult {

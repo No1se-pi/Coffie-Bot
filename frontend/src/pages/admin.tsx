@@ -1176,8 +1176,10 @@ export function AdminStaffPage() {
   const { actor } = useAuth();
   const canManageAdmins = actor?.role === "owner";
   const staffResource = useResource(coffeeApi.getAdminStaff);
-  const customersResource = useResource(() =>
-    coffeeApi.getAdminUsers(undefined, "active"),
+  const [customerQuery, setCustomerQuery] = useState("");
+  const customersResource = useResource(
+    () => coffeeApi.getAdminUsers(customerQuery.trim() || undefined),
+    [customerQuery],
   );
   const tipProfilesResource = useResource(coffeeApi.getPendingTipProfiles);
   const [query, setQuery] = useState("");
@@ -1222,7 +1224,7 @@ export function AdminStaffPage() {
     [customersResource.data, existingUserIds],
   );
   const visibleStaff = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
+    const normalized = query.trim().replace(/^@/, "").toLowerCase();
     return (staffResource.data?.items ?? []).filter((member) => {
       const matchesQuery =
         !normalized ||
@@ -1294,18 +1296,55 @@ export function AdminStaffPage() {
               в списке клиентов.
             </p>
             <div className="form-grid">
+              <Field label="Поиск клиента">
+                <input
+                  value={customerQuery}
+                  placeholder="@username или имя"
+                  onChange={(event) => {
+                    setCustomerQuery(event.target.value);
+                    setUserId("");
+                  }}
+                />
+              </Field>
+              {customersResource.loading && <Loader />}
+              {customersResource.error && (
+                <ErrorState
+                  error={customersResource.error}
+                  onRetry={customersResource.reload}
+                  compact
+                />
+              )}
+              {customerQuery.trim() &&
+                !customersResource.loading &&
+                !customersResource.error &&
+                availableCustomers.length === 0 && (
+                  <p className="muted">
+                    {customersResource.data?.items.length
+                      ? "Найденные пользователи уже сотрудники."
+                      : "Клиент не найден. Попросите его отправить /start боту."}
+                  </p>
+                )}
               <Field label="Клиент">
                 <select
                   value={userId}
                   onChange={(event) => setUserId(event.target.value)}
                 >
                   <option value="">Выберите клиента</option>
-                  {availableCustomers.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.display_name} ·{" "}
-                      {adminIdentityLabel(user.username, user.telegram_id)}
-                    </option>
-                  ))}
+                  {(customersResource.loading ? [] : availableCustomers).map(
+                    (user) => (
+                      <option
+                        key={user.id}
+                        value={user.id}
+                        disabled={user.status !== "active"}
+                      >
+                        {user.display_name} ·{" "}
+                        {adminIdentityLabel(user.username, user.telegram_id)}
+                        {user.status !== "active"
+                          ? " · аккаунт недоступен"
+                          : ""}
+                      </option>
+                    ),
+                  )}
                 </select>
               </Field>
               <Field label="Роль">

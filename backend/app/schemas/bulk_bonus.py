@@ -17,6 +17,7 @@ class BulkBonusRequest(ApiSchema):
     customer_ids: set[UUID] = Field(default_factory=set, max_length=10000)
     points_per_user: int = Field(ge=1, le=1_000_000)
     reason: str = Field(min_length=3, max_length=2000)
+    guest_message: str | None = Field(default=None, max_length=1000)
     venue_id: UUID | None = None
 
 
@@ -32,6 +33,7 @@ class BulkBonusPreviewResponse(ApiSchema):
     reason: str
     venue_id: UUID | None
     preview_hash: str
+    notification_text: str
 
 
 class BulkBonusItemResponse(ApiSchema):
@@ -63,6 +65,7 @@ def preview_response(value: BulkBonusPreview) -> BulkBonusPreviewResponse:
         reason=value.reason,
         venue_id=value.venue_id,
         preview_hash=value.preview_hash,
+        notification_text=value.notification_text,
     )
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -27,6 +28,7 @@ from app.models.engagement import (
     PassTemplateVenue,
     PassUsage,
     PublicReview,
+    ReviewShift,
 )
 from app.models.enums import (
     CardStatus,
@@ -40,10 +42,12 @@ from app.models.enums import (
 from app.models.loyalty import LoyaltyOperation, PointTransaction, UserLoyaltyState
 from app.models.loyalty_v2 import LoyaltyWallet, PointLot
 from app.repositories.bulk_bonus import BulkBonusRepository
+from app.repositories.delivery import NotificationJob
 from app.repositories.reviews import ReviewRepository
 from app.repositories.subscriptions import SubscriptionRepository
 from app.security.rbac import Actor
 from app.services.bulk_bonus import BulkBonusCommand, BulkBonusService
+from app.services.notifications import render_notification
 from app.services.reviews import ReviewCreateCommand, ReviewService
 from app.services.subscriptions import SubscriptionService, TemplateCreateCommand
 
@@ -160,10 +164,26 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
 
     async with sessions() as session:
         reviews = ReviewService(ReviewRepository(session))
+        now = datetime.now(UTC)
+        shift_id = uuid4()
+        await reviews.save_shift(
+            admin,
+            shift_id,
+            venue_id,
+            now - timedelta(hours=1),
+            now + timedelta(hours=1),
+            {admin_id},
+        )
+        assert [card["id"] for card in await reviews.on_shift(customer, venue_id, None)] == [
+            str(admin_id)
+        ]
         created = await reviews.create(
             customer,
-            ReviewCreateCommand(venue_id=venue_id, rating=5, text="Очень хороший кофе"),
+            ReviewCreateCommand(
+                venue_id=venue_id, rating=5, text="Очень хороший кофе", staff_ids=(admin_id,)
+            ),
         )
+        assert created.review.reviewed_staff[0]["id"] == str(admin_id)
         assert await reviews.list_public(venue_id=venue_id, limit=10) == []
         moderated = await reviews.moderate(
             admin,
@@ -268,6 +288,7 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
         points_per_user=25,
         reason="Компенсация за тест",
         venue_id=venue_id,
+        guest_message="С праздником! <b>Текст без разметки</b>",
     )
     async with sessions() as session:
         bonuses = BulkBonusService(BulkBonusRepository(session))
@@ -286,6 +307,7 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
         )
         assert first.batch.id == replay.batch.id
         assert replay.replay is True
+        assert first.batch.guest_message == command.guest_message
         batch_id = first.batch.id
         operation_id = first.items[0].operation_id
 
@@ -297,6 +319,30 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
         assert operation is not None
         assert operation.operation_type is LoyaltyOperationType.BULK_BONUS
         assert operation.points_delta == 25
+        jobs = (
+            await session.scalars(
+                select(NotificationOutbox).where(
+                    NotificationOutbox.user_id == customer_id,
+                    NotificationOutbox.event_type == "points.bulk_bonus",
+                )
+            )
+        ).all()
+        assert len(jobs) == 1
+        job = jobs[0]
+        rendered = render_notification(
+            NotificationJob(
+                id=job.id,
+                telegram_id=None,
+                event_type=job.event_type,
+                payload=job.payload,
+                attempts=1,
+                lease_until=job.created_at,
+            ),
+            webapp_url=None,
+        )
+        assert rendered.text.startswith(preview.notification_text)
+        assert command.reason not in rendered.text
+        assert command.guest_message in rendered.text
 
         # Delete only synthetic rows in reverse dependency order.
         await session.execute(
@@ -327,6 +373,7 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
         )
         await session.execute(delete(PassTemplate).where(PassTemplate.id == template_id))
         await session.execute(delete(PublicReview).where(PublicReview.id == review_id))
+        await session.execute(delete(ReviewShift).where(ReviewShift.id == shift_id))
         await session.execute(delete(BulkBonusItem).where(BulkBonusItem.batch_id == batch_id))
         await session.execute(delete(BulkBonusBatch).where(BulkBonusBatch.id == batch_id))
         await session.execute(

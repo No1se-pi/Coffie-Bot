@@ -101,8 +101,9 @@ class AuditEventPage:
 class LoyaltyRepository:
     """Repository whose caller owns the transaction boundary."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, join_transaction: bool = False) -> None:
         self._session = session
+        self._join_transaction = join_transaction
         self.point_ledger_repository = PointLedgerRepository(session)
 
     def transaction(self) -> AbstractAsyncContextManager[None]:
@@ -110,6 +111,11 @@ class LoyaltyRepository:
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncIterator[None]:
+        if self._join_transaction:
+            if not self._session.in_transaction():
+                raise RuntimeError("An outer transaction is required")
+            yield
+            return
         if not self._session.in_transaction():
             async with self._session.begin():
                 yield
@@ -536,7 +542,7 @@ class LoyaltyRepository:
         if user_status is not None:
             filters.append(User.status == user_status)
         if query:
-            pattern = f"%{query}%"
+            pattern = f"%{query.removeprefix('@')}%"
             filters.append(
                 or_(
                     User.first_name.ilike(pattern),

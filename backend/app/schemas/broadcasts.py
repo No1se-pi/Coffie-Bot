@@ -23,14 +23,14 @@ class ApiSchema(BaseModel):
 
 
 class BroadcastAudience(ApiSchema):
-    mode: Literal["all_active", "selected"] = "all_active"
+    mode: Literal["all_active", "selected", "without_phone"] = "all_active"
     user_ids: list[UUID] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
     def validate_selection(self) -> BroadcastAudience:
         if self.mode == "selected" and not self.user_ids:
             raise ValueError("user_ids is required for a selected audience")
-        if self.mode == "all_active" and self.user_ids:
+        if self.mode != "selected" and self.user_ids:
             raise ValueError("user_ids is only valid for a selected audience")
         if len(set(self.user_ids)) != len(self.user_ids):
             raise ValueError("user_ids must not contain duplicates")

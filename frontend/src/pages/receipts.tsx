@@ -27,19 +27,27 @@ const riskLabels: Record<string, string> = {
 export function ReceiptQuickForm({
   userId,
   venueId,
+  locationId,
 }: {
   userId: string;
   venueId: string | null;
+  locationId?: string;
 }) {
   const [amount, setAmount] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [uploaded, setUploaded] = useState<{ file: File; id: string } | null>(
+    null,
+  );
   const [key, setKey] = useState(createIdempotencyKey);
+  const [accrue, setAccrue] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [createdNumber, setCreatedNumber] = useState<string | null>(null);
+  const [submittedForAccrual, setSubmittedForAccrual] = useState(false);
   const rotate = () => setKey(createIdempotencyKey());
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     const amountMinor = Math.round(Number(amount.replace(",", ".")) * 100);
     if (
       !venueId ||
@@ -53,13 +61,18 @@ export function ReceiptQuickForm({
     setBusy(true);
     setError(null);
     try {
-      const media = await coffeeApi.uploadReceiptMedia(file);
+      const mediaId =
+        uploaded?.file === file
+          ? uploaded.id
+          : (await coffeeApi.uploadReceiptMedia(file)).id;
+      setUploaded({ file, id: mediaId });
       const receipt = await coffeeApi.createReceipt(
         {
           user_id: userId,
           venue_id: venueId,
+          accrual_location_id: accrue ? locationId : undefined,
           amount_minor: amountMinor,
-          image_media_id: media.id,
+          image_media_id: mediaId,
           receipt_number: null,
           external_id: null,
           fiscal_data: {},
@@ -69,8 +82,10 @@ export function ReceiptQuickForm({
         key,
       );
       setCreatedNumber(receipt.id.slice(0, 8));
+      setSubmittedForAccrual(Boolean(receipt.loyalty_operation_id));
       setAmount("");
       setFile(null);
+      setUploaded(null);
       rotate();
     } catch (reason) {
       setError(
@@ -90,6 +105,7 @@ export function ReceiptQuickForm({
         <Field label="Сумма, ₽">
           <input
             value={amount}
+            disabled={busy}
             onChange={(event) => {
               setAmount(event.target.value);
               rotate();
@@ -103,18 +119,39 @@ export function ReceiptQuickForm({
           <input
             type="file"
             accept="image/jpeg,image/png,image/webp"
+            disabled={busy}
             onChange={(event) => {
               setFile(event.target.files?.[0] ?? null);
               rotate();
             }}
             required
+            key={createdNumber ?? "new-receipt"}
           />
         </Field>
+        {locationId && (
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={accrue}
+              disabled={busy}
+              onChange={(event) => {
+                setAccrue(event.target.checked);
+                rotate();
+              }}
+            />
+            Начислить баллы за эту покупку
+          </label>
+        )}
         <Button type="submit" disabled={busy || !venueId}>
           {busy ? "Сохраняем…" : "Сохранить чек"}
         </Button>
       </form>
-      {createdNumber && <p className="notice">Чек {createdNumber} сохранён.</p>}
+      {createdNumber && (
+        <p className="notice">
+          Чек {createdNumber} сохранён.
+          {submittedForAccrual && " Операция лояльности записана в истории."}
+        </p>
+      )}
       {error && <ErrorState error={error} compact />}
     </Panel>
   );
@@ -180,6 +217,30 @@ export function ReceiptDetailPage() {
   const [note, setNote] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<Error | null>(null);
+  const [photo, setPhoto] = useState<{ id: string; url: string } | null>(null);
+  const [loadingPhoto, setLoadingPhoto] = useState(false);
+  useEffect(() => {
+    return () => {
+      if (photo) URL.revokeObjectURL(photo.url);
+    };
+  }, [photo]);
+  const showPhoto = async (id: string) => {
+    setLoadingPhoto(true);
+    setActionError(null);
+    try {
+      setPhoto({
+        id,
+        url: URL.createObjectURL(await coffeeApi.getReceiptPhoto(id)),
+      });
+    } catch (reason) {
+      setActionError(
+        reason instanceof Error ? reason : new Error("Не удалось открыть фото"),
+      );
+    } finally {
+      setLoadingPhoto(false);
+    }
+  };
   useEffect(() => {
     if (!resource.data) return;
     setNumber(resource.data.receipt_number ?? "");
@@ -188,8 +249,9 @@ export function ReceiptDetailPage() {
   }, [resource.data]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!resource.data) return;
+    if (!resource.data || busy) return;
     setBusy(true);
+    setActionError(null);
     try {
       const mediaId = file
         ? (await coffeeApi.uploadReceiptMedia(file)).id
@@ -203,15 +265,27 @@ export function ReceiptDetailPage() {
       });
       setFile(null);
       await resource.reload();
+    } catch (reason) {
+      setActionError(
+        reason instanceof Error
+          ? reason
+          : new Error("Не удалось сохранить чек"),
+      );
     } finally {
       setBusy(false);
     }
   };
   const cancel = async () => {
+    if (busy || !window.confirm("Отменить чек?")) return;
     setBusy(true);
+    setActionError(null);
     try {
       await coffeeApi.cancelReceipt(receiptId);
       await resource.reload();
+    } catch (reason) {
+      setActionError(
+        reason instanceof Error ? reason : new Error("Не удалось отменить чек"),
+      );
     } finally {
       setBusy(false);
     }
@@ -232,6 +306,7 @@ export function ReceiptDetailPage() {
       )}
       {receipt && (
         <div className="stack">
+          {actionError && <ErrorState error={actionError} compact />}
           {receipt.risk_flags.length > 0 && (
             <Panel>
               <h2>Сигналы проверки</h2>
@@ -242,6 +317,21 @@ export function ReceiptDetailPage() {
           )}
           <Panel>
             <h2>Метаданные</h2>
+            {receipt.image_media_id &&
+              (photo && photo.id === receipt.image_media_id ? (
+                <img
+                  src={photo.url}
+                  alt="Фотография чека"
+                  style={{ maxWidth: "100%" }}
+                />
+              ) : (
+                <Button
+                  disabled={loadingPhoto}
+                  onClick={() => void showPhoto(receipt.image_media_id!)}
+                >
+                  Показать фото
+                </Button>
+              ))}
             <form className="form" onSubmit={(event) => void save(event)}>
               <Field label="Номер чека" hint="Можно добавить позже">
                 <input

@@ -11,7 +11,7 @@ from fastapi import status
 
 from app.core.errors import AppError
 from app.models.audit import AuditEvent
-from app.models.engagement import PublicReview
+from app.models.engagement import PublicReview, ReviewShift
 from app.models.enums import AuditSeverity, PermissionCode, ReviewStatus
 from app.repositories.reviews import ReviewRecord, ReviewRepository, review_record
 from app.security.rbac import Actor
@@ -25,11 +25,76 @@ class ReviewCreateCommand:
     order_id: UUID | None = None
     employee_staff_id: UUID | None = None
     author_display_name: str | None = None
+    staff_ids: tuple[UUID, ...] = ()
 
 
 class ReviewService:
     def __init__(self, repository: ReviewRepository) -> None:
         self._repository = repository
+
+    async def on_shift(
+        self, actor: Actor, venue_id: UUID, order_id: UUID | None
+    ) -> list[dict[str, str]]:
+        instant = datetime.now(UTC)
+        if order_id is not None:
+            ordered_at = await self._repository.order_time(order_id, actor.user_id, venue_id)
+            if ordered_at is None:
+                _not_found("Заказ не найден")
+            instant = ordered_at
+        ids = await self._repository.assigned_staff(venue_id, instant)
+        return await self._repository.employee_cards(ids)
+
+    async def shifts(self, actor: Actor, venue_id: UUID) -> list[ReviewShift]:
+        _require_manage(actor)
+        return await self._repository.shifts(venue_id)
+
+    async def save_shift(
+        self,
+        actor: Actor,
+        shift_id: UUID,
+        venue_id: UUID,
+        starts_at: datetime,
+        ends_at: datetime,
+        staff_ids: set[UUID],
+    ) -> ReviewShift:
+        _require_manage(actor)
+        if starts_at.utcoffset() is None or ends_at.utcoffset() is None or ends_at <= starts_at:
+            _validation("invalid_shift_window", "Конец смены должен быть позже начала")
+        async with self._repository.transaction():
+            venue = await self._repository.get_venue(venue_id)
+            if venue is None or venue.archived_at:
+                _not_found("Заведение не найдено")
+            staff_cards = await self._repository.employee_cards(staff_ids)
+            if not staff_ids or len(staff_cards) != len(staff_ids):
+                _validation("invalid_shift_staff", "Выберите активных сотрудников")
+            stored_ids = sorted(str(value) for value in staff_ids)
+            shift = await self._repository.save_shift(
+                {
+                    "id": shift_id,
+                    "venue_id": venue_id,
+                    "starts_at": starts_at,
+                    "ends_at": ends_at,
+                    "staff_ids": stored_ids,
+                }
+            )
+            self._repository.add_all(
+                [
+                    AuditEvent(
+                        event_type="review_shift.saved",
+                        actor_user_id=actor.user_id,
+                        actor_staff_id=actor.staff_member_id,
+                        object_id=shift_id,
+                        object_type="review_shift",
+                        event_metadata={
+                            "venue_id": str(venue_id),
+                            "staff_ids": stored_ids,
+                            "starts_at": starts_at.isoformat(),
+                            "ends_at": ends_at.isoformat(),
+                        },
+                    )
+                ]
+            )
+            return shift
 
     async def create(self, actor: Actor, command: ReviewCreateCommand) -> ReviewRecord:
         text = " ".join(command.text.split())
@@ -53,12 +118,24 @@ class ReviewService:
                 if employee is None or not employee.is_active:
                     _not_found("Сотрудник не найден")
             display_name = " ".join((command.author_display_name or user.first_name).split())[:128]
+            reviewed_staff: list[dict[str, str]] = []
+            if command.staff_ids:
+                shift_cards = await self.on_shift(actor, command.venue_id, command.order_id)
+                selected = {str(value) for value in command.staff_ids}
+                reviewed_staff = [
+                    {"id": card["id"], "name": card["name"]}
+                    for card in shift_cards
+                    if card["id"] in selected
+                ]
+                if len(reviewed_staff) != len(selected):
+                    _validation("staff_not_on_shift", "Состав смены изменился. Обновите список.")
             review = PublicReview(
                 id=uuid4(),
                 user_id=actor.user_id,
                 order_id=command.order_id,
                 venue_id=command.venue_id,
                 employee_staff_id=command.employee_staff_id,
+                reviewed_staff=reviewed_staff,
                 rating=command.rating,
                 text=text,
                 author_display_name=display_name,

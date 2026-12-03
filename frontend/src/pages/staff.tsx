@@ -837,6 +837,7 @@ export function ClientPreviewPage() {
       <ReceiptQuickForm
         userId={client.user_id}
         venueId={selectedLocation?.venue_id ?? null}
+        locationId={selectedLocation?.id}
       />
       <StaffPassPanel
         userId={client.user_id}

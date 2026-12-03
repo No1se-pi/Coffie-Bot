@@ -186,6 +186,11 @@ class NotificationService:
             result.retried += 1
 
 
+def bulk_bonus_text(points: int, currency_name: str, message: str | None) -> str:
+    heading = f"🎁 Начислено: {points} ({currency_name})."
+    return f"{heading}\n\n{message}" if message else heading
+
+
 def render_notification(
     job: NotificationJob,
     *,
@@ -198,6 +203,16 @@ def render_notification(
         text = "Регистрация завершена. Ваш QR готов."
         if bonus > 0:
             text += f" Начислено приветственных баллов: {bonus}."
+    elif event_type == "points.bulk_bonus":
+        message = payload.get("guest_message")
+        currency = payload.get("currency_name")
+        text = bulk_bonus_text(
+            _integer(payload.get("points")),
+            currency if isinstance(currency, str) else "баллы",
+            message if isinstance(message, str) else None,
+        )
+        if "balance_after" in payload:
+            text += f"\n\nБаланс после начисления: {_integer(payload['balance_after'])}."
     elif event_type in {"points.accrued", "loyalty.points_accrued"}:
         amount = _integer(payload.get("points", payload.get("points_delta")))
         text = f"Начислено баллов: {amount}." if amount else "Баллы начислены."

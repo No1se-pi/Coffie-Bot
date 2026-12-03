@@ -38,6 +38,8 @@ function venueDraft(value: AdminVenue): AdminVenueDraft {
     logo_media_id: value.logo_media_id,
     active: value.active,
     sort_order: value.sort_order,
+    redemption_percent_override: value.redemption_percent_override ?? null,
+    online_orders_enabled: value.online_orders_enabled ?? true,
   };
 }
 
@@ -258,6 +260,39 @@ export function AdminVenuesPage() {
               />
             </Field>
           </div>
+          <Field
+            label="Максимальное списание, %"
+            hint="Пустое поле использует общий лимит программы"
+          >
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={draft.redemption_percent_override ?? ""}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  redemption_percent_override:
+                    event.target.value === ""
+                      ? null
+                      : Number(event.target.value),
+                })
+              }
+            />
+          </Field>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={draft.online_orders_enabled ?? true}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  online_orders_enabled: event.target.checked,
+                })
+              }
+            />
+            <span>Принимать онлайн-заказы</span>
+          </label>
           <label className="toggle-row">
             <input
               type="checkbox"

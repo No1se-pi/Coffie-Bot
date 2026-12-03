@@ -75,6 +75,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     internal_note: Mapped[str | None] = mapped_column(Text)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    phone_qr_reminder_pending: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     merged_into_user_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT")
     )

@@ -82,6 +82,7 @@ class MeResponse(ApiSchema):
 
 
 class CardResponse(ApiSchema):
+    phone_qr_reminder: str | None = None
     user_id: UUID
     display_name: str
     qr_payload: str

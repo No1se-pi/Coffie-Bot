@@ -70,6 +70,8 @@ class VenueService:
         logo_media_id: UUID | None,
         active: bool,
         sort_order: int,
+        redemption_percent_override: int | None = None,
+        online_orders_enabled: bool = True,
         metadata: VenueRequestMetadata = EMPTY_METADATA,
     ) -> Venue:
         venue = Venue(
@@ -84,6 +86,9 @@ class VenueService:
             logo_media_id=logo_media_id,
             is_active=active,
             sort_order=sort_order,
+            redemption_percent_override=redemption_percent_override,
+            online_orders_enabled=online_orders_enabled,
+            loyalty_points_enabled=active,
         )
         try:
             async with self._repository.transaction():
@@ -125,6 +130,8 @@ class VenueService:
             "logo_media_id",
             "active",
             "sort_order",
+            "redemption_percent_override",
+            "online_orders_enabled",
         }
         unexpected = set(updates) - allowed
         if unexpected:

@@ -175,6 +175,10 @@ class OrderService:
                 fulfillment_mode=command.fulfillment_mode.value,
                 now=current_time,
             )
+            for priced_venue in priced.venues:
+                configured_venue = await self._repository.get_venue(priced_venue.venue_id)
+                if configured_venue is None or configured_venue.online_orders_enabled is False:
+                    _validation("online_orders_disabled", "Заведение не принимает онлайн-заказы")
             delivery = await self._resolve_fulfillment(command, priced=priced, now=current_time)
             order = CustomerOrder(
                 id=uuid4(),
@@ -679,13 +683,6 @@ class OrderService:
         _user, state = locked
         priced_by_venue = {value.venue_id: value for value in priced.venues}
         discounts: dict[UUID, int] = {}
-        policy = RedemptionPolicy(
-            enabled=settings.points_enabled,
-            redemption_minor_units_per_point=settings.redemption_minor_units_per_point,
-            minimum_redemption_points=settings.minimum_redemption_points,
-            maximum_redemption_percent=settings.maximum_redemption_percent,
-            maximum_purchase_minor=settings.maximum_purchase_minor,
-        )
         for command in sorted(commands, key=lambda value: str(value.venue_id)):
             venue = priced_by_venue.get(command.venue_id)
             if venue is None:
@@ -702,6 +699,19 @@ class OrderService:
                 for_update=True,
             )
             available = wallet.balance_points if wallet is not None else 0
+            configured = await self._ledger_repository.get_venue(command.venue_id)
+            cap = configured.redemption_percent_override if configured is not None else None
+            policy = RedemptionPolicy(
+                enabled=settings.points_enabled
+                and configured is not None
+                and configured.loyalty_points_enabled,
+                redemption_minor_units_per_point=settings.redemption_minor_units_per_point,
+                minimum_redemption_points=settings.minimum_redemption_points,
+                maximum_redemption_percent=settings.maximum_redemption_percent
+                if cap is None
+                else cap,
+                maximum_purchase_minor=settings.maximum_purchase_minor,
+            )
             try:
                 redemption = calculate_redemption(
                     policy,

@@ -29,6 +29,7 @@ from app.models.engagement import (
     PassTemplateVenue,
     PassUsage,
     PublicReview,
+    ReviewShift,
 )
 from app.models.loyalty import (
     LoyaltyOperation,
@@ -117,6 +118,7 @@ __all__ = [
     "ReceiptRevision",
     "ReceiptRiskFlag",
     "ReceiptRiskSettings",
+    "ReviewShift",
     "Reward",
     "RewardTemplate",
     "Session",

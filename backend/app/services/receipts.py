@@ -25,6 +25,7 @@ from app.models.enums import (
 from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag
 from app.repositories.receipts import ReceiptRepository
 from app.security.rbac import Actor
+from app.services.loyalty import LoyaltyService
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +39,7 @@ class ReceiptCreateCommand:
     fiscal_data: dict[str, Any] | None = None
     note: str | None = None
     source: ReceiptSource = ReceiptSource.MANUAL
+    accrual_location_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,8 +62,11 @@ class ReceiptView:
 
 
 class ReceiptService:
-    def __init__(self, repository: ReceiptRepository) -> None:
+    def __init__(
+        self, repository: ReceiptRepository, loyalty: LoyaltyService | None = None
+    ) -> None:
         self._repository = repository
+        self._loyalty = loyalty
 
     async def create(
         self,
@@ -106,6 +111,23 @@ class ReceiptService:
                 request_hash=request_hash,
                 created_by_staff_id=staff_id,
             )
+            if command.accrual_location_id is not None:
+                if not await self._repository.location_belongs_to_venue(
+                    command.accrual_location_id, command.venue_id
+                ):
+                    _validation("invalid_location", "Выберите точку этого заведения")
+                if self._loyalty is None:
+                    raise RuntimeError("Receipt loyalty service is required")
+                purchase = await self._loyalty.confirm_purchase(
+                    actor,
+                    user_id=customer.id,
+                    purchase_amount_minor=command.amount_minor,
+                    stamps_to_add=0,
+                    idempotency_key=str(receipt.id),
+                    location_id=command.accrual_location_id,
+                    now=now,
+                )
+                receipt.loyalty_operation_id = purchase.operation_id
             revision = self._revision(
                 receipt,
                 staff_id,
@@ -208,6 +230,15 @@ class ReceiptService:
                 return await self._view(receipt, actor=actor, replay=True)
             if receipt.status is ReceiptStatus.CANCELLED:
                 _conflict("receipt_cancelled", "Чек уже отменён")
+            if receipt.loyalty_operation_id is not None:
+                if self._loyalty is None:
+                    raise RuntimeError("Receipt loyalty service is required")
+                await self._loyalty.reverse_operation(
+                    actor,
+                    operation_id=receipt.loyalty_operation_id,
+                    reason="Отмена ручного чека",
+                    idempotency_key=str(receipt.id),
+                )
             receipt.status = ReceiptStatus.CANCELLED
             receipt.cancelled_at = datetime.now(UTC)
             receipt.cancelled_by_staff_id = staff_id
@@ -378,6 +409,8 @@ def _changes(receipt: Receipt, command: ReceiptEditCommand) -> dict[str, Any]:
 
 def _hash(command: ReceiptCreateCommand | ReceiptEditCommand) -> str:
     payload = asdict(command)
+    if isinstance(command, ReceiptCreateCommand) and command.accrual_location_id is None:
+        payload.pop("accrual_location_id", None)
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
     ).hexdigest()

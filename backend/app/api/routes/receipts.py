@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
 from app.models.enums import PermissionCode
+from app.repositories.loyalty import LoyaltyRepository
 from app.repositories.receipts import ReceiptRepository
 from app.schemas.receipts import (
     ReceiptCreateRequest,
@@ -17,6 +18,7 @@ from app.schemas.receipts import (
     receipt_response,
 )
 from app.security.rbac import Actor, require_permissions
+from app.services.loyalty import LoyaltyService
 from app.services.receipts import ReceiptCreateCommand, ReceiptEditCommand, ReceiptService
 
 router = APIRouter(prefix="/staff/receipts", tags=["staff-receipts"])
@@ -27,7 +29,10 @@ ReceiptManager = Annotated[Actor, Depends(require_permissions(PermissionCode.REC
 
 
 def _service(session: AsyncSession) -> ReceiptService:
-    return ReceiptService(ReceiptRepository(session))
+    return ReceiptService(
+        ReceiptRepository(session),
+        LoyaltyService(LoyaltyRepository(session, join_transaction=True)),
+    )
 
 
 @router.post("", response_model=ReceiptResponse, status_code=status.HTTP_201_CREATED)
@@ -49,6 +54,7 @@ async def create_receipt(
             fiscal_data=payload.fiscal_data,
             note=payload.note,
             source=payload.source,
+            accrual_location_id=payload.accrual_location_id,
         ),
         idempotency_key=str(idempotency_key),
     )

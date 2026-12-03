@@ -117,7 +117,7 @@ describe("employee monthly allowance settings", () => {
       screen.getByRole("button", { name: "Купить за 200 бонусов сотрудника" }),
     );
     expect(buy).not.toHaveBeenCalled();
-    await user.selectOptions(screen.getByLabelText("Объём"), "350ml");
+    await user.click(screen.getByRole("radio", { name: /350 мл/ }));
     await user.click(
       screen.getByRole("button", { name: "Купить за 250 бонусов сотрудника" }),
     );

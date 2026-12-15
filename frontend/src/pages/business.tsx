@@ -317,7 +317,7 @@ export function BusinessAnalytics({ days }: { days: number }) {
                         ? x.amount + " балл."
                         : ""}
                     <br />
-                    {x.id.length>8 && <small>{x.id}</small>}
+                    {x.id.length > 8 && <small>{x.id}</small>}
                   </p>
                 ))}
                 <button disabled={page === 1} onClick={() => go(page - 1)}>

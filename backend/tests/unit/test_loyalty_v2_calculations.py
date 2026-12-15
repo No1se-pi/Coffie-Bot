@@ -117,7 +117,7 @@ def test_point_expiry_requires_aware_time_and_positive_policy() -> None:
 
 
 def test_birthday_validation_stores_no_year_but_accepts_february_29() -> None:
-    assert validate_birthday(2, 29) is None
+    validate_birthday(2, 29)  # Leap day is valid and must not raise.
     for month, day in ((0, 1), (13, 1), (4, 31), (2, 30)):
         with pytest.raises(LoyaltyRuleViolation) as error:
             validate_birthday(month, day)

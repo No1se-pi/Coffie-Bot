@@ -72,6 +72,17 @@ class BulkBonusRepository:
         ).all()
         return [(row[0], row[1]) for row in rows]
 
+    async def find_confirmation(self, staff_id: UUID, request_hash: str) -> BulkBonusBatch | None:
+        # Serialize retries even if the client lost the original HTTP key.
+        await self.acquire_lock(staff_id, f"preview:{request_hash}")
+        result: BulkBonusBatch | None = await self._session.scalar(
+            select(BulkBonusBatch).where(
+                BulkBonusBatch.created_by_staff_id == staff_id,
+                BulkBonusBatch.request_hash == request_hash,
+            )
+        )
+        return result
+
     async def find_batch(self, staff_id: UUID, key: str) -> BulkBonusBatch | None:
         return cast(
             BulkBonusBatch | None,

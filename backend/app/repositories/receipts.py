@@ -136,8 +136,17 @@ class ReceiptRepository:
     async def get_media(self, media_id: UUID) -> MediaFile | None:
         return cast(
             MediaFile | None,
-            await self._session.scalar(select(MediaFile).where(MediaFile.id == media_id)),
+            await self._session.scalar(
+                select(MediaFile).where(MediaFile.id == media_id).with_for_update()
+            ),
         )
+
+    async def image_used_elsewhere(self, media_id: UUID, receipt_id: UUID | None) -> bool:
+        # Called after locking the media row. Replaced images remain in the journal.
+        stmt = select(ReceiptRevision.id).where(ReceiptRevision.image_media_id == media_id)
+        if receipt_id is not None:
+            stmt = stmt.where(ReceiptRevision.receipt_id != receipt_id)
+        return await self._session.scalar(stmt.limit(1)) is not None
 
     async def settings(self) -> ReceiptRiskSettings:
         value = await self._session.scalar(

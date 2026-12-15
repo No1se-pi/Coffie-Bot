@@ -178,7 +178,7 @@ class ReceiptService:
                 command.image_media_id is not None
                 and command.image_media_id != receipt.image_media_id
             ):
-                await self._validate_image(command.image_media_id, actor.user_id)
+                await self._validate_image(command.image_media_id, actor.user_id, receipt.id)
             changes = _changes(receipt, command)
             if completing:
                 changes["is_draft"] = {"from": True, "to": False}
@@ -317,7 +317,9 @@ class ReceiptService:
         )
         receipt.loyalty_operation_id = purchase.operation_id
 
-    async def _validate_image(self, media_id: UUID, actor_user_id: UUID) -> None:
+    async def _validate_image(
+        self, media_id: UUID, actor_user_id: UUID, receipt_id: UUID | None = None
+    ) -> None:
         media = await self._repository.get_media(media_id)
         if (
             media is None
@@ -326,6 +328,8 @@ class ReceiptService:
             or media.uploaded_by_user_id != actor_user_id
         ):
             _validation("invalid_receipt_image", "Загрузите фотографию чека заново")
+        if await self._repository.image_used_elsewhere(media_id, receipt_id):
+            _conflict("receipt_image_used", "Фотография уже привязана к другому чеку")
 
     async def _add_risk_flags(self, receipt: Receipt, *, staff_id: UUID, now: datetime) -> None:
         settings = await self._repository.settings()

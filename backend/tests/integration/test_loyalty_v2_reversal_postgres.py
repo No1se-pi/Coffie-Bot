@@ -38,7 +38,7 @@ from app.repositories.public import PublicRepository
 from app.schemas.admin import TipProfileUpdate
 from app.security.rbac import Actor
 from app.services.admin import AdminService
-from app.services.loyalty import LoyaltyService
+from app.services.loyalty import LoyaltyService, OperationOutcome
 
 NOW = datetime(2026, 8, 26, 12, tzinfo=UTC)
 
@@ -326,17 +326,37 @@ async def test_spend_reversal_restores_exact_allocation_as_linked_lot() -> None:
             )
         )
 
-    try:
+    async def restore(key: str) -> OperationOutcome:
         async with sessions() as session:
-            outcome = await LoyaltyService(LoyaltyRepository(session)).reverse_operation(
+            return await LoyaltyService(LoyaltyRepository(session)).reverse_operation(
                 actor,
                 operation_id=spend.id,
                 reason="Cashier corrected redemption",
-                idempotency_key=str(uuid4()),
+                idempotency_key=key,
                 now=NOW,
             )
 
+    try:
+        keys = [str(uuid4()), str(uuid4())]
+        results = await asyncio.gather(*(restore(key) for key in keys), return_exceptions=True)
+        successes = [r for r in results if isinstance(r, OperationOutcome)]
+        conflicts = [r for r in results if isinstance(r, AppError)]
+        assert len(successes) == 1
+        assert len(conflicts) == 1
+        assert conflicts[0].status_code == 409
+        outcome = successes[0]
+        replay = await restore(keys[results.index(outcome)])
+        assert replay.idempotent_replay
+        assert replay.operation_id == outcome.operation_id
         async with sessions() as session:
+            reversals = await session.scalars(
+                select(LoyaltyOperation.id).where(LoyaltyOperation.reversal_of_id == spend.id)
+            )
+            assert list(reversals) == [outcome.operation_id]
+            events = await session.scalars(
+                select(AuditEvent.id).where(AuditEvent.object_id == outcome.operation_id)
+            )
+            assert len(events.all()) == 1
             state = await session.scalar(
                 select(UserLoyaltyState).where(UserLoyaltyState.user_id == user_id)
             )
@@ -580,17 +600,45 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
         await session.flush()
         session.add(op)
 
-    async def decide(value: bool) -> bool:
+    async def decide(value: bool, key: str | None = None) -> bool:
         async with sessions() as session:
             service = LoyaltyService(LoyaltyRepository(session))
             await service.pending_accruals(actor)
             result = await service.review_accrual(
-                actor, operation_id=op.id, approve=value, idempotency_key=str(uuid4())
+                actor, operation_id=op.id, approve=value, idempotency_key=key or str(uuid4())
             )
             return result.idempotent_replay
 
     try:
-        assert sorted(await asyncio.gather(decide(approve), decide(approve))) == [False, True]
+        # Simulate a lost connection at commit, after SQL has reached PostgreSQL.
+        key = str(uuid4())
+        async with sessions() as interrupted:
+            service = LoyaltyService(LoyaltyRepository(interrupted))
+            await service.pending_accruals(actor)
+
+            async def fail_commit() -> None:
+                await interrupted.flush()
+                raise ConnectionError("injected before commit")
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(interrupted, "commit", fail_commit)
+                with pytest.raises(ConnectionError):
+                    await service.review_accrual(
+                        actor, operation_id=op.id, approve=approve, idempotency_key=key
+                    )
+        async with sessions() as check:
+            assert (
+                await check.scalar(
+                    select(LoyaltyOperation.status).where(LoyaltyOperation.id == op.id)
+                )
+                == OperationStatus.PENDING
+            )
+            assert (
+                await check.scalar(select(AuditEvent.id).where(AuditEvent.object_id == op.id))
+                is None
+            )
+        assert sorted(await asyncio.gather(decide(approve, key), decide(approve))) == [False, True]
+        assert await decide(approve, key)
         with pytest.raises(AppError) as error:
             await decide(not approve)
         assert error.value.status_code == 409
@@ -602,6 +650,16 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
                 select(PointTransaction).where(PointTransaction.operation_id == op.id)
             )
             assert len(tx.all()) == int(approve)
+            assert (
+                len(
+                    (
+                        await session.scalars(
+                            select(AuditEvent).where(AuditEvent.object_id == op.id)
+                        )
+                    ).all()
+                )
+                == 1
+            )
     finally:
         await _cleanup(engine, actor_user_id=actor.user_id, customer_user_ids={user_id})
         async with engine.begin() as connection:

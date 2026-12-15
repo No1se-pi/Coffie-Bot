@@ -1,3 +1,4 @@
+import socket
 from collections.abc import Iterator
 from typing import cast
 
@@ -9,6 +10,20 @@ from app.api.routes.health import check_database_ready
 from app.core.config import AppEnvironment, Settings
 from app.core.errors import AppError, ErrorCode
 from app.main import create_app
+
+
+def test_unreachable_postgres_keeps_liveness_but_not_readiness() -> None:
+    # A reserved, non-listening loopback port gives a real connection refusal.
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        port = reserved.getsockname()[1]
+        settings = Settings(
+            app_env=AppEnvironment.TEST,
+            database_url=f"postgresql+asyncpg://test@127.0.0.1:{port}/test",
+        )
+        with TestClient(create_app(settings=settings)) as isolated:
+            assert isolated.get("/api/v1/health/ready").status_code == 503
+            assert isolated.get("/api/v1/health/live").status_code == 200
 
 
 @pytest.fixture

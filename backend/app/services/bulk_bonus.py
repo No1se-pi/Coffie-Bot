@@ -75,7 +75,13 @@ class BulkBonusService:
         if not audience:
             _validation("bulk_bonus_empty_audience", "Не найдено подходящих клиентов")
         settings = await self._repository.point_ledger_repository.get_settings()
-        return _preview(normalized, audience, settings.currency_name if settings else "баллы")
+        return _preview(
+            normalized,
+            audience,
+            settings.currency_name if settings else "баллы",
+            _staff_id(actor),
+            uuid4().hex,
+        )
 
     async def confirm(
         self,
@@ -94,6 +100,8 @@ class BulkBonusService:
         async with self._repository.transaction():
             await self._repository.acquire_lock(staff_id, idempotency_key)
             existing = await self._repository.find_batch(staff_id, idempotency_key)
+            if existing is None:
+                existing = await self._repository.find_confirmation(staff_id, request_hash)
             if existing is not None:
                 if not hmac.compare_digest(existing.request_hash, request_hash):
                     _conflict("idempotency_key_reused", "Ключ уже использован с другими данными")
@@ -113,7 +121,9 @@ class BulkBonusService:
                 _conflict(
                     "bulk_bonus_audience_changed", "Список клиентов изменился; повторите preview"
                 )
-            actual_preview = _preview(normalized, audience, settings.currency_name)
+            actual_preview = _preview(
+                normalized, audience, settings.currency_name, staff_id, preview_hash[:32]
+            )
             if not hmac.compare_digest(actual_preview.preview_hash, preview_hash):
                 _conflict("bulk_bonus_preview_stale", "Preview устарел; пересчитайте начисление")
             venue = None
@@ -247,8 +257,15 @@ def _validate(command: BulkBonusCommand) -> BulkBonusCommand:
     )
 
 
-def _preview(command: BulkBonusCommand, audience: list[UUID], currency: str) -> BulkBonusPreview:
+def _preview(
+    command: BulkBonusCommand, audience: list[UUID], currency: str, staff_id: UUID, nonce: str
+) -> BulkBonusPreview:
+    # Each new preview permits one intentional batch, including identical campaigns.
     payload = {
+        "nonce": nonce,
+        "all_customers": not command.customer_ids,
+        "staff_id": str(staff_id),
+        "currency": currency,
         "customer_ids": [str(value) for value in audience],
         "points_per_user": command.points_per_user,
         "reason": command.reason,
@@ -263,7 +280,8 @@ def _preview(command: BulkBonusCommand, audience: list[UUID], currency: str) -> 
         total_points=len(audience) * command.points_per_user,
         reason=command.reason,
         venue_id=command.venue_id,
-        preview_hash=hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
+        preview_hash=nonce
+        + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:32],
         notification_text=bulk_bonus_text(command.points_per_user, currency, command.guest_message),
     )
 

@@ -55,7 +55,8 @@ class RetryPolicy:
         calculated = timedelta(seconds=seconds)
         if retry_after is None:
             return calculated
-        return min(max(calculated, retry_after), self.max_delay)
+        # Telegram's flood control deadline is a lower bound, even for long waits.
+        return max(calculated, retry_after)
 
 
 @dataclass(slots=True)

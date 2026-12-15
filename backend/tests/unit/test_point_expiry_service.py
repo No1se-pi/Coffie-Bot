@@ -13,7 +13,7 @@ from app.models.audit import AuditEvent
 from app.models.delivery import NotificationOutbox
 from app.models.enums import LoyaltyOperationType, UserStatus, WalletMode
 from app.models.loyalty import LoyaltyOperation, LoyaltySettings, UserLoyaltyState
-from app.models.loyalty_v2 import LoyaltyWallet, PointLot
+from app.models.loyalty_v2 import LoyaltyWallet, PointAllocation, PointLot
 from app.repositories.loyalty_v2 import LockedLotOwner, LotRouteDestination
 from app.services.point_expiry import PointExpiryService
 
@@ -207,7 +207,7 @@ class FakeExpiryRepository:
     async def lock_lots_by_ids(self, lot_ids: set[UUID]) -> list[PointLot]:
         return []
 
-    async def list_operation_allocations(self, operation_id: UUID) -> list[object]:
+    async def list_operation_allocations(self, operation_id: UUID) -> list[PointAllocation]:
         return []
 
     async def latest_route(self, source_lot_id: UUID) -> LotRouteDestination | None:

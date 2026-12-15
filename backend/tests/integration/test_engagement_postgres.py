@@ -50,7 +50,7 @@ from app.repositories.reviews import ReviewRepository
 from app.repositories.subscriptions import SubscriptionRepository
 from app.security.rbac import Actor
 from app.services.admin import AdminService
-from app.services.bulk_bonus import BulkBonusCommand, BulkBonusService
+from app.services.bulk_bonus import BulkBonusCommand, BulkBonusOutcome, BulkBonusService
 from app.services.notifications import render_notification
 from app.services.reviews import ReviewCreateCommand, ReviewService
 from app.services.subscriptions import SubscriptionService, TemplateCreateCommand
@@ -371,12 +371,17 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
     async with sessions() as session:
         bonuses = BulkBonusService(BulkBonusRepository(session))
         preview = await bonuses.preview(admin, command)
-        first = await bonuses.confirm(
-            admin,
-            command,
-            preview_hash=preview.preview_hash,
-            idempotency_key=bulk_key,
-        )
+        assert preview.preview_hash != (await bonuses.preview(admin, command)).preview_hash
+
+        async def submit(key: str) -> BulkBonusOutcome:
+            async with sessions() as independent:
+                return await BulkBonusService(BulkBonusRepository(independent)).confirm(
+                    admin, command, preview_hash=preview.preview_hash, idempotency_key=key
+                )
+
+        first, second = await asyncio.gather(submit(bulk_key), submit(str(uuid4())))
+        assert first.batch.id == second.batch.id
+        assert first.replay != second.replay
         replay = await bonuses.confirm(
             admin,
             command,
@@ -393,6 +398,16 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
         state = await session.get(UserLoyaltyState, state_id)
         assert state is not None
         assert state.points_balance == 25
+        assert (
+            len(
+                (
+                    await session.scalars(
+                        select(AuditEvent).where(AuditEvent.object_id == batch_id)
+                    )
+                ).all()
+            )
+            == 1
+        )
         operation = await session.get(LoyaltyOperation, operation_id)
         assert operation is not None
         assert operation.operation_type is LoyaltyOperationType.BULK_BONUS
@@ -420,6 +435,7 @@ async def test_reviews_pass_usage_race_and_bulk_bonus_are_auditable() -> None:
         )
         assert rendered.text.startswith(preview.notification_text)
         assert command.reason not in rendered.text
+        assert command.guest_message is not None
         assert command.guest_message in rendered.text
 
         # Delete only synthetic rows in reverse dependency order.

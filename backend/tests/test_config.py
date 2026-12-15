@@ -58,7 +58,7 @@ def test_blank_optional_browser_login_values_disable_it() -> None:
     settings = Settings(
         admin_web_username="",
         admin_web_password_hash="",
-        admin_web_telegram_id="",  # type: ignore[arg-type]
+        admin_web_telegram_id="",
     )
 
     assert settings.admin_web_username is None

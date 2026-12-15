@@ -23,6 +23,20 @@ LEASE = NOW + timedelta(minutes=1)
 pytestmark = pytest.mark.asyncio
 
 
+async def test_telegram_failure_categories_and_long_flood_wait() -> None:
+    from app.worker.main import telegram_rejection
+
+    for reason, expected in (
+        ("Bot was blocked by the user", "telegram_blocked"),
+        ("Bad Request: chat not found", "telegram_recipient_invalid"),
+        ("can't parse entities", "telegram_format_invalid"),
+        ("unknown sensitive text", "telegram_bad_request"),
+    ):
+        assert telegram_rejection(reason, "telegram_bad_request") == expected
+    wait = timedelta(days=1)
+    assert RetryPolicy().delay(1, retry_after=wait) == wait
+
+
 class FakeSender:
     def __init__(self, failures: dict[int, DeliveryError] | None = None) -> None:
         self.failures = failures or {}
@@ -248,7 +262,9 @@ async def test_generic_notification_opens_the_main_mini_app() -> None:
     assert message.button_url == "https://coffee.example/"
     assert message.open_as_web_app is True
 
-    button = _keyboard(message).inline_keyboard[0][0]
+    keyboard = _keyboard(message)
+    assert keyboard is not None
+    button = keyboard.inline_keyboard[0][0]
     assert button.web_app is not None
     assert button.web_app.url == "https://coffee.example/"
     assert button.url is None

@@ -2,13 +2,20 @@
 
 import asyncio
 import os
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from typing import TypedDict
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -30,9 +37,18 @@ from app.security.rbac import Actor, get_current_actor, resolve_permissions
 from app.services.loyalty import LoyaltyService
 from app.services.staff_benefits import StaffBenefitService
 
+Sessions = async_sessionmaker[AsyncSession]
+BenefitData = tuple[Sessions, Actor, Actor, UUID, UUID, AsyncEngine]
+
+
+class Purchase(TypedDict):
+    reward_id: str
+    qr_payload: str
+    idempotent_replay: bool
+
 
 @pytest.fixture
-async def benefit_data():
+async def benefit_data() -> AsyncIterator[BenefitData]:
     url = os.getenv("DATABASE_URL", "")
     if not url.startswith("postgresql+asyncpg://"):
         pytest.skip("PostgreSQL required")
@@ -146,15 +162,64 @@ async def benefit_data():
         await engine.dispose()
 
 
-async def buy(sessions, actor, item_id, key):
+async def buy(sessions: Sessions, actor: Actor, item_id: UUID, key: str) -> Purchase:
     async with sessions() as session:
-        return await StaffBenefitService(StaffBenefitRepository(session)).purchase(
+        data = await StaffBenefitService(StaffBenefitRepository(session)).purchase(
             actor, item_id=item_id, modifiers=(), key=key
+        )
+        return Purchase(
+            reward_id=data["reward_id"],
+            qr_payload=data["qr_payload"],
+            idempotent_replay=data["idempotent_replay"],
         )
 
 
 @pytest.mark.asyncio
-async def test_empty_maintenance_batch_releases_session_for_notification_leases(benefit_data):
+async def test_worker_restart_reclaims_only_expired_lease(benefit_data: BenefitData) -> None:
+    sessions, _, employee, _, _, _ = benefit_data
+    # Make the synthetic job first in the disposable integration queue.
+    now = datetime(2000, 1, 1, tzinfo=UTC)
+    job_id = uuid4()
+    async with sessions() as session, session.begin():
+        session.add(
+            NotificationOutbox(
+                id=job_id,
+                user_id=employee.user_id,
+                event_type="points.accrued",
+                payload={},
+                idempotency_key=str(job_id),
+                created_at=now,
+            )
+        )
+    lease = timedelta(seconds=30)
+    async with sessions() as first:
+        (old,) = await DeliveryRepository(first).claim_notifications(
+            now=now, lease_for=lease, limit=1
+        )
+        assert old.id == job_id
+    async with sessions() as restarted:
+        repo = DeliveryRepository(restarted)
+        later = now + lease + timedelta(seconds=1)
+        (new,) = await repo.claim_notifications(now=later, lease_for=lease, limit=1)
+        assert new.id == job_id
+        assert new.attempts == 2
+        assert not await repo.mark_notification_sent(
+            job_id, lease_until=old.lease_until, sent_at=later
+        )
+        assert await repo.mark_notification_sent(job_id, lease_until=new.lease_until, sent_at=later)
+    async with sessions() as check:
+        assert (
+            await check.scalar(
+                select(NotificationOutbox.attempts).where(NotificationOutbox.id == job_id)
+            )
+            == 2
+        )
+
+
+@pytest.mark.asyncio
+async def test_empty_maintenance_batch_releases_session_for_notification_leases(
+    benefit_data: BenefitData,
+) -> None:
     sessions, _, _, _, _, _ = benefit_data
     async with sessions() as session:
         assert (
@@ -168,14 +233,15 @@ async def test_empty_maintenance_batch_releases_session_for_notification_leases(
 
 
 @pytest.mark.asyncio
-async def test_employee_purchase_qr_is_redeemed_through_the_existing_staff_flow(benefit_data):
+async def test_employee_purchase_qr_is_redeemed_through_the_existing_staff_flow(
+    benefit_data: BenefitData,
+) -> None:
     sessions, owner, employee, item, _, _ = benefit_data
     purchase = await buy(sessions, employee, item, str(uuid4()))
     async with sessions() as session:
         service = LoyaltyService(LoyaltyRepository(session))
         lookup = await service.lookup_reward_qr(owner, qr_payload=purchase["qr_payload"])
         assert str(lookup.reward_id) == purchase["reward_id"]
-    from uuid import UUID
 
     async with sessions() as session:
         await LoyaltyService(LoyaltyRepository(session)).redeem_reward(
@@ -183,13 +249,14 @@ async def test_employee_purchase_qr_is_redeemed_through_the_existing_staff_flow(
         )
     async with sessions() as session:
         reward = await session.get(Reward, UUID(purchase["reward_id"]))
+        assert reward is not None
         assert reward.status.value == "redeemed"
 
 
 @pytest.mark.asyncio
 async def test_concurrent_purchases_cannot_overspend_and_customer_points_stay_separate(
-    benefit_data,
-):
+    benefit_data: BenefitData,
+) -> None:
     sessions, _, employee, item, _, _ = benefit_data
     results = await asyncio.gather(
         buy(sessions, employee, item, str(uuid4())),
@@ -204,6 +271,8 @@ async def test_concurrent_purchases_cannot_overspend_and_customer_points_stay_se
         state = await session.scalar(
             select(UserLoyaltyState).where(UserLoyaltyState.user_id == employee.user_id)
         )
+        assert state is not None
+        assert employee.staff_member_id is not None
         assert state.points_balance == 555
         view = await StaffBenefitService(StaffBenefitRepository(session)).view(
             employee.staff_member_id
@@ -212,7 +281,9 @@ async def test_concurrent_purchases_cannot_overspend_and_customer_points_stay_se
 
 
 @pytest.mark.asyncio
-async def test_concurrent_retry_reuses_one_reward_and_changed_payload_conflicts(benefit_data):
+async def test_concurrent_retry_reuses_one_reward_and_changed_payload_conflicts(
+    benefit_data: BenefitData,
+) -> None:
     sessions, _, employee, item, other, _ = benefit_data
     key = str(uuid4())
     results = await asyncio.gather(
@@ -225,12 +296,16 @@ async def test_concurrent_retry_reuses_one_reward_and_changed_payload_conflicts(
 
 
 @pytest.mark.asyncio
-async def test_expiry_is_journalled_and_next_month_grants_only_once(benefit_data):
+async def test_expiry_is_journalled_and_next_month_grants_only_once(
+    benefit_data: BenefitData,
+) -> None:
     sessions, _, employee, _, _, _ = benefit_data
     async with sessions() as session:
         first = await session.scalar(
             select(StaffBenefitGrant).where(StaffBenefitGrant.staff_id == employee.staff_member_id)
         )
+        assert first is not None
+        assert employee.staff_member_id is not None
         future = first.expires_at + timedelta(seconds=1)
     for _ in range(2):
         async with sessions() as session:
@@ -253,9 +328,12 @@ async def test_expiry_is_journalled_and_next_month_grants_only_once(benefit_data
 
 
 @pytest.mark.asyncio
-async def test_item_restrictions_and_disabled_staff_are_rechecked(benefit_data):
+async def test_item_restrictions_and_disabled_staff_are_rechecked(
+    benefit_data: BenefitData,
+) -> None:
     sessions, owner, employee, item, other, _ = benefit_data
     async with sessions() as session:
+        assert employee.staff_member_id is not None
         await StaffBenefitService(StaffBenefitRepository(session)).configure(
             owner,
             employee.staff_member_id,
@@ -268,13 +346,14 @@ async def test_item_restrictions_and_disabled_staff_are_rechecked(benefit_data):
         await buy(sessions, employee, other, str(uuid4()))
     async with sessions() as session, session.begin():
         staff = await session.get(StaffMember, employee.staff_member_id)
+        assert staff is not None
         staff.is_active = False
     with pytest.raises(AppError, match="отключён"):
         await buy(sessions, employee, item, str(uuid4()))
 
 
 @pytest.mark.asyncio
-async def test_api_owner_settings_and_self_only_employee_balance(benefit_data):
+async def test_api_owner_settings_and_self_only_employee_balance(benefit_data: BenefitData) -> None:
     sessions, owner, employee, item, _, engine = benefit_data
     app = create_app(
         settings=Settings(app_env="test", database_url=str(engine.url)),

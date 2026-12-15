@@ -58,7 +58,9 @@ def test_corrupt_dump_is_rejected_before_packaging(tmp_path: Path) -> None:
     assert not (tmp_path / "backup.zip").exists()
 
 
-def test_resume_sends_only_unacknowledged_parts(tmp_path: Path, monkeypatch) -> None:
+def test_resume_sends_only_unacknowledged_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     day = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
     directory = tmp_path / "backups" / "telegram-daily" / day
     directory.mkdir(parents=True)
@@ -68,9 +70,11 @@ def test_resume_sends_only_unacknowledged_parts(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(BACKUP, "PART_BYTES", 8)
     monkeypatch.setattr(sys, "argv", ["backup", "--root", str(tmp_path), "--chat-id", "123"])
     monkeypatch.setattr(BACKUP.os, "umask", lambda _: None)
-    attempts = []
+    attempts: list[bytes] = []
 
-    def send(command, *, input, **kwargs):
+    def send(
+        command: list[str], *, input: bytes, **kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
         attempts.append(input)
         if len(attempts) == 2:
             raise subprocess.CalledProcessError(1, command)
@@ -87,7 +91,9 @@ def test_resume_sends_only_unacknowledged_parts(tmp_path: Path, monkeypatch) -> 
     assert "completed_at_utc" in json.loads((directory / "delivery.json").read_text())
 
 
-def test_changed_recipient_cannot_reuse_delivery(tmp_path: Path, monkeypatch) -> None:
+def test_changed_recipient_cannot_reuse_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     day = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
     directory = tmp_path / "backups" / "telegram-daily" / day
     directory.mkdir(parents=True)

@@ -165,6 +165,14 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(
         assert replay.receipt.id == receipt_id
         assert replay.idempotent_replay is True
         assert created.flags == ()
+        if not is_draft:
+            async with sessions() as another:
+                with pytest.raises(AppError) as duplicate:
+                    await ReceiptService(
+                        ReceiptRepository(another),
+                        LoyaltyService(LoyaltyRepository(another, join_transaction=True)),
+                    ).create(actor, command, idempotency_key=str(uuid4()))
+                assert duplicate.value.status_code == 409
         operation_id = created.receipt.loyalty_operation_id
         assert replay.receipt.loyalty_operation_id == operation_id
         if is_draft:
@@ -187,12 +195,12 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(
             owner = Actor(uuid4(), 0, uuid4(), Role.OWNER, uuid4(), frozenset(PermissionCode))
             private = await serve_receipt_media(media_id, request, owner, session)
             assert private.headers["cache-control"] == "private, no-store"
-            for operation in (
+            for media_request in (
                 serve_media(media_id, request, session),
                 serve_receipt_media(media_id, request, other_staff, session),
             ):
                 with pytest.raises(AppError) as forbidden_photo:
-                    await operation
+                    await media_request
                 assert forbidden_photo.value.status_code == 404
 
     edit_key = str(uuid4())

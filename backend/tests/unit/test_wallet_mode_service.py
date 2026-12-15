@@ -288,7 +288,7 @@ async def test_mode_switch_conserves_lots_routes_reminders_and_replays() -> None
     )
 
     assert inverse.total_balance_points == 50
-    assert repository.settings.wallet_mode is WalletMode.SHARED
+    assert WalletMode(repository.settings.wallet_mode) is WalletMode.SHARED
     master = next(wallet for wallet in repository.wallets if wallet.venue_id is None)
     assert master.balance_points == 50
     zero_root = repository.lots[2]

@@ -83,6 +83,35 @@ class WorkerOptions:
         )
 
 
+def telegram_rejection(message: str, fallback: str) -> str:
+    """Keep only a safe category, never Telegram's raw error or recipient."""
+    detail = message.lower()
+    if "blocked by the user" in detail:
+        return "telegram_blocked"
+    if any(
+        part in detail
+        for part in (
+            "chat not found",
+            "user is deactivated",
+            "user not found",
+            "can't initiate conversation",
+        )
+    ):
+        return "telegram_recipient_invalid"
+    if any(
+        part in detail
+        for part in (
+            "parse entities",
+            "parse message text",
+            "message is too long",
+            "caption is too long",
+            "button_url_invalid",
+        )
+    ):
+        return "telegram_format_invalid"
+    return fallback
+
+
 class AiogramMessageSender(MessageSender):
     def __init__(self, bot: Bot) -> None:
         self._bot = bot
@@ -109,9 +138,13 @@ class AiogramMessageSender(MessageSender):
                 retry_after=timedelta(seconds=exc.retry_after),
             ) from exc
         except TelegramForbiddenError as exc:
-            raise DeliveryError("telegram_forbidden", permanent=True) from exc
+            raise DeliveryError(
+                telegram_rejection(exc.message, "telegram_forbidden"), permanent=True
+            ) from exc
         except TelegramBadRequest as exc:
-            raise DeliveryError("telegram_bad_request", permanent=True) from exc
+            raise DeliveryError(
+                telegram_rejection(exc.message, "telegram_bad_request"), permanent=True
+            ) from exc
         except TelegramNetworkError as exc:
             raise DeliveryError("telegram_network_error") from exc
         except TelegramAPIError as exc:

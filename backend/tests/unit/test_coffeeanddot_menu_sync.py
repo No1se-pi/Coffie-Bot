@@ -8,8 +8,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SYNC = runpy.run_path(str(ROOT / "scripts" / "sync_coffeeanddot_menu.py"), run_name="menu_sync")
 
 
-def _source() -> dict:
-    return SYNC["load_source"](ROOT / "configs" / "coffeeanddot-menu.json")
+def _source() -> dict[str, object]:
+    source: dict[str, object] = SYNC["load_source"](ROOT / "configs" / "coffeeanddot-menu.json")
+    return source
 
 
 def test_available_menu_expands_to_expected_categories_and_variants() -> None:
@@ -40,6 +41,7 @@ def test_pdf_prices_and_sizes_are_preserved_in_minor_units() -> None:
 
 def test_syrup_catalog_is_deduplicated_and_priced() -> None:
     catalog = _source()["modifier_catalog"]
+    assert isinstance(catalog, dict)
 
     assert catalog["syrup_price"] == 40
     assert len(catalog["syrups"]) == 39

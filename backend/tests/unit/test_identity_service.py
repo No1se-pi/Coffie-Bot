@@ -44,6 +44,11 @@ class FakeVerifier:
 
 
 class FakeIdentityRepository:
+    async def dismiss_phone_qr_reminder(self, user_id: UUID) -> None:
+        assert self.user is not None
+        assert self.user.id == user_id
+        self.user.phone_qr_reminder_pending = False
+
     def __init__(self, *, welcome_bonus: int = 10) -> None:
         self.user: User | None = None
         self.card_view: CardViewRecord | None = None

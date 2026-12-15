@@ -15,6 +15,7 @@ from app.core.errors import AppError, ErrorCode
 from app.models.enums import PermissionCode, Role
 from app.repositories.analytics import AnalyticsRepository
 from app.repositories.business import BusinessRepository
+from app.repositories.observability import ObservationRepository
 from app.security.rbac import Actor
 from app.services.loyalty_calculations import business_date_for, business_day_bounds_utc
 
@@ -115,6 +116,8 @@ async def business_report(
     zone, boundary = await AnalyticsRepository(repository.session).clock_settings()
     today = business_date_for(_aware_now(now), timezone_name=zone, boundary_minutes=boundary)
     last = end or today
+    if last.year < 2000:
+        raise AppError(code="invalid_range", message="Недопустимый период", status_code=422)
     first = start or last - timedelta(days=days - 1)
     length = (last - first).days + 1
     if not 1 <= length <= 366 or first.year < 2000 or last > today:
@@ -149,6 +152,35 @@ async def business_report(
         "boundary": boundary,
         "dates": [(first + timedelta(days=i)).isoformat() for i in range(length)],
     }
+
+
+class Observations:
+    def __init__(self, repository: ObservationRepository, actor: Actor) -> None:
+        _require_analytics(actor)
+        if actor.role not in (Role.ADMIN, Role.OWNER):
+            raise AppError(code=ErrorCode.FORBIDDEN, message="Недостаточно прав", status_code=403)
+        self.repo = repository
+        self.actor = actor
+
+    async def attention(self, venue: UUID | None) -> dict[str, int]:
+        p = PermissionCode
+        permissions = {
+            "approvals": p.ADMIN_USERS_MANAGE,
+            "reviews": p.ADMIN_REVIEWS_MANAGE,
+            "drafts": p.RECEIPTS_READ,
+            "duplicates": p.RECEIPTS_READ,
+            "tips": p.ADMIN_STAFF_MANAGE,
+            "feedback": p.ADMIN_FEEDBACK_MANAGE,
+            "broadcasts": p.ADMIN_BROADCASTS_MANAGE,
+        }
+        counts = await self.repo.attention(venue)
+        visible = {k: counts[k] for k, perm in permissions.items() if self.actor.can(perm)}
+        if self.actor.role == Role.OWNER:
+            visible["benefits"] = counts["benefits"]
+        return visible
+
+    async def trace(self, operation: UUID) -> list[dict[str, object]]:
+        return await self.repo.trace(operation)
 
 
 def _require_analytics(actor: Actor) -> None:

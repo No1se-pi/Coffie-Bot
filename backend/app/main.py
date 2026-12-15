@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -73,10 +74,24 @@ def create_app(*, settings: Settings | None = None, database: Database | None = 
         )
         request.state.request_id = request_id
         structlog.contextvars.clear_contextvars()
-        structlog.contextvars.bind_contextvars(request_id=request_id)
+        structlog.contextvars.bind_contextvars(request_id=request_id, correlation_id=request_id)
+        started = perf_counter()
+        code = 500
         try:
             response: Response = await call_next(request)
+            code = response.status_code
         finally:
+            # Only the route template is safe. Paths and queries can contain QR tokens.
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            get_logger(__name__).info(
+                "http_request",
+                service="backend",
+                route=route,
+                status=code,
+                error_code=getattr(request.state, "error_code", None),
+                duration_ms=round((perf_counter() - started) * 1000, 2),
+                outcome="error" if code >= 400 else "ok",
+            )
             structlog.contextvars.clear_contextvars()
         response.headers["X-Request-ID"] = request_id
         return response

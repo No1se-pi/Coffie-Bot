@@ -42,12 +42,13 @@ WITH RECURSIVE profiles(id,customer) AS (
  WHERE (cast(:venue AS uuid) IS NULL OR s.venue_id=:venue)
  AND (cast(:staff AS uuid) IS NULL OR s.staff=:staff)
  AND (cast(:kind AS text) IS NULL OR s.kind=:kind)
+), first_sales AS (
+ SELECT p.customer,min(s.at_time) AS first_at FROM sales s JOIN profiles p ON p.id=s.user_id
+ WHERE cast(:venue AS uuid) IS NULL OR s.venue_id=:venue GROUP BY p.customer
 ), buyers AS (
  SELECT period,customer,min(at_time) AS at_time,sum(amount) AS amount,count(*) AS purchases,
- EXISTS(SELECT 1 FROM sales old JOIN profiles p ON p.id=old.user_id
- WHERE p.customer=s.customer AND old.at_time<s.lo
- AND (cast(:venue AS uuid) IS NULL OR old.venue_id=:venue)) AS has_prior
- FROM selected s GROUP BY period,customer,lo
+ min(first_at)<lo AS has_prior
+ FROM selected s JOIN first_sales USING(customer) GROUP BY period,customer,lo
 ), visits_in_scope AS (
  SELECT v.id,v.visited_at AS at_time,p.customer,d.period FROM visits v
  JOIN ops o ON o.id=v.operation_id JOIN profiles p ON p.id=v.user_id
@@ -98,11 +99,14 @@ WITH RECURSIVE profiles(id,customer) AS (
     (to_char(local_time,'HH24'))) b(bucket)
  GROUP BY bucket
 ), details AS (
- SELECT f.id,u.first_name AS name,f.at_time,f.amount,f.purchases
- FROM facts f JOIN users u ON u.id=f.customer WHERE period=0 AND metric=:detail
+ SELECT CASE WHEN f.id=f.customer THEN left(cast(f.customer AS text),8)
+ ELSE cast(f.id AS text) END AS id,
+ concat('Гость · ',left(cast(f.customer AS text),8)) AS name,
+ f.at_time,f.amount,f.purchases
+ FROM facts f WHERE period=0 AND metric=:detail
  ORDER BY at_time DESC,f.id LIMIT 25 OFFSET :offset
 ), products AS (
- SELECT l.item_name AS name,sum(l.quantity) AS quantity FROM selected a
+ SELECT l.item_name AS name,sum(l.quantity) AS quantity,sum(l.total_minor) AS amount FROM selected a
  JOIN order_suborders s ON s.order_id=a.id JOIN order_lines l ON l.suborder_id=s.id
  WHERE a.period=0 AND a.kind='order' AND s.status<>'cancelled'
  AND (cast(:venue AS uuid) IS NULL OR s.venue_id=:venue)

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, deploy/coffeeanddot, feature/analytics-observability]
   pull_request:
 
 permissions:
@@ -87,7 +87,9 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
       - name: Mypy
-        run: mypy app
+        run: mypy app tests
+      - name: Verify offline technical alerts
+        run: python ../scripts/test_system_health.py
       - name: Apply migrations to clean PostgreSQL
         run: alembic upgrade head
       - name: Check model and migration parity

@@ -202,7 +202,9 @@ function errorMessage(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
 }
 
-export function AccrualReviews() {
+export function AccrualReviews({
+  onDecision,
+}: { onDecision?: () => void } = {}) {
   const queue = useResource(coffeeApi.pendingAccruals);
   useEffect(() => {
     const anchor = window.location.hash.slice(1);
@@ -230,6 +232,7 @@ export function AccrualReviews() {
       );
       setDecision(null);
       await queue.reload();
+      onDecision?.();
     } catch (reason) {
       setMessage(
         errorMessage(
@@ -243,7 +246,7 @@ export function AccrualReviews() {
   };
   return (
     <Panel>
-      <h2>Начисления на согласовании {queue.data?.length}</h2>
+      <h2 id="approvals">Начисления на согласовании {queue.data?.length}</h2>
       <Button
         disabled={busy || queue.loading}
         onClick={() => {
@@ -310,7 +313,83 @@ export function AccrualReviews() {
   );
 }
 
+const attentionLinks: Record<string, [string, string, string]> = {
+  approvals: [
+    "Согласование",
+    "Сверьте покупки перед начислением",
+    "/admin#approvals",
+  ],
+  drafts: ["Черновики чеков", "Добавьте недостающее фото", "/staff/receipts"],
+  duplicates: [
+    "Повтор номера чека",
+    "Сравните документы вручную",
+    "/staff/receipts",
+  ],
+  reviews: ["Отзывы", "Ожидают модерации", "/admin/reviews"],
+  feedback: ["Обращения", "Новые сообщения по сети", "/admin/feedback"],
+  tips: ["Чаевые", "Профили на проверке по сети", "/admin/staff"],
+  benefits: ["Без бонусов", "Настройка по желанию, вся сеть", "/admin/staff"],
+  broadcasts: [
+    "Рассылки",
+    "Не завершены по сети",
+    "/admin/events?search=broadcast",
+  ],
+};
+
+function Attention({ revision }: { revision: number }) {
+  const [venue, setVenue] = useState("");
+  const venues = useResource(coffeeApi.getVenues);
+  const data = useResource(
+    () => coffeeApi.attention(venue || undefined),
+    [venue, revision],
+  );
+  return (
+    <Panel>
+      <h2>Требует внимания</h2>
+      <Field label="Заведение">
+        <select value={venue} onChange={(e) => setVenue(e.target.value)}>
+          <option value="">Вся сеть</option>
+          {venues.data?.items.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {data.loading ? (
+        <Loader />
+      ) : data.error ? (
+        <ErrorState error={data.error} onRetry={data.reload} />
+      ) : (
+        <div className="metrics-grid metrics-grid--admin">
+          {Object.entries(data.data ?? {}).map(([key, count]) => {
+            const entry = attentionLinks[key];
+            if (!entry) return null;
+            const [title, hint, path] = entry;
+            return (
+              <Link
+                key={key}
+                className="metric business-card"
+                to={path}
+                onClick={() => {
+                  if (key === "approvals")
+                    document.getElementById("approvals")?.scrollIntoView();
+                }}
+              >
+                <span>{title}</span>
+                <strong>{count}</strong>
+                <small>{hint}</small>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 export function AdminOverviewPage() {
+  const [revision, update] = useState(0);
   const resource = useResource(coffeeApi.getAdminOverview);
   return (
     <Page title="Обзор" eyebrow="Состояние программы">
@@ -320,7 +399,8 @@ export function AdminOverviewPage() {
       )}
       {resource.data && (
         <>
-          <AccrualReviews />
+          {!coffeeApi.isDemo && <Attention revision={revision} />}
+          <AccrualReviews onDecision={() => update((v) => v + 1)} />
           <div className="metrics-grid metrics-grid--admin">
             <Metric
               value={resource.data.orders_today}
@@ -2445,11 +2525,58 @@ export function AdminAdjustmentPage() {
   );
 }
 
+const traceLabels: Record<string, string> = {
+  purchase_accrual: "Покупка",
+  receipt: "Сохранён чек",
+  points_redemption: "Списание",
+  operation_reversal: "Компенсация",
+  "points.accrual_pending": "Запрошено согласование",
+  "points.accrued": "Начислено",
+  "points.accrual_rejected": "Отклонено",
+  queued: "Уведомление в очереди",
+  "notification.sent": "Уведомление отправлено",
+  "notification.failed": "Уведомление не доставлено",
+  "operation.reversed": "Операция отменена",
+};
+function Timeline({ id }: { id: string }) {
+  const data = useResource(() => coffeeApi.timeline(id), [id]);
+  return (
+    <Panel>
+      <h2>История операции</h2>
+      {data.loading ? (
+        <Loader />
+      ) : data.error ? (
+        <ErrorState error={data.error} onRetry={data.reload} />
+      ) : data.data?.length ? (
+        <ol>
+          {data.data.map((x) => (
+            <li key={x.id + x.kind}>
+              {formatDateTime(x.at_time)} ·{" "}
+              {traceLabels[x.kind] ?? "Событие журнала"} {x.actor}{" "}
+              {x.amount != null && formatMoney(x.amount)}{" "}
+              {x.points != null && ` · ${x.points} балл.`}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p>Связанные записи не найдены</p>
+      )}
+      <small>
+        Только сохранённые связи. Отсутствие записи об отправке не доказывает
+        ошибку доставки.
+      </small>
+    </Panel>
+  );
+}
+
 export function AdminEventsPage() {
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<
     Parameters<typeof coffeeApi.getAdminEvents>[0]
-  >({});
+  >({
+    search:
+      new URLSearchParams(window.location.search).get("search") || undefined,
+  });
   const [severity, setSeverity] = useState("");
   const [suspicious, setSuspicious] = useState(false);
   const resource = useResource(
@@ -2464,6 +2591,9 @@ export function AdminEventsPage() {
   );
   return (
     <Page title="События" eyebrow="Неизменяемый аудит">
+      {filters?.operation_id && !coffeeApi.isDemo && (
+        <Timeline id={filters.operation_id} />
+      )}
       <Panel>
         <form
           className="form"
@@ -2495,7 +2625,11 @@ export function AdminEventsPage() {
           }}
         >
           <Field label="Поиск по названию или коду события">
-            <input name="search" maxLength={100} />
+            <input
+              name="search"
+              defaultValue={filters?.search}
+              maxLength={100}
+            />
           </Field>
           <details>
             <summary>Период и дополнительные фильтры</summary>

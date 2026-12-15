@@ -59,6 +59,7 @@ def error_response(
     status_code: int,
     details: Mapping[str, Any] | list[Any] | None = None,
 ) -> JSONResponse:
+    request.state.error_code = code
     return JSONResponse(
         status_code=status_code,
         content=jsonable_encoder(
@@ -118,12 +119,10 @@ def install_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception(
+        logger.error(
             "unhandled_request_error",
             request_id=_request_id(request),
-            method=request.method,
-            path=request.url.path,
-            exc_info=exc,
+            error_code=type(exc).__name__,
         )
         return error_response(
             request,

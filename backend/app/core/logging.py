@@ -4,10 +4,53 @@ from __future__ import annotations
 
 import logging
 import logging.config
+import re
 import sys
 from typing import Any, cast
 
 import structlog
+
+
+def safe_fields(_logger: object, _method: str, event: dict[str, Any]) -> dict[str, Any]:
+    # Do not stringify exceptions, SQL parameters or third-party access logs.
+    exc = event.pop("exc_info", None)
+    if exc:
+        error = sys.exc_info()[1] if exc is True else exc[1] if isinstance(exc, tuple) else exc
+        if error is not None:
+            event["error_code"] = type(error).__name__
+    event.pop("stack_info", None)
+    if "_record" in event or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,96}", str(event.get("event", ""))):
+        event["event"] = "external_log"
+    allowed = {
+        "event",
+        "timestamp",
+        "level",
+        "logger",
+        "service",
+        "request_id",
+        "correlation_id",
+        "operation_id",
+        "duration_ms",
+        "outcome",
+        "status",
+        "route",
+        "error_code",
+        "app_version",
+        "environment",
+        "attempts",
+        "claimed",
+        "sent",
+        "failed",
+        "stale",
+        "retry",
+        "command",
+        "_record",
+        "_from_structlog",
+    }
+    for key in ("request_id", "correlation_id", "operation_id", "error_code"):
+        if key in event and not re.fullmatch(r"[a-zA-Z0-9._-]{1,96}", str(event[key])):
+            event.pop(key)
+    return {k: v for k, v in event.items() if k in allowed}
 
 
 def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
@@ -19,8 +62,7 @@ def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
-        structlog.processors.StackInfoRenderer(),
-        structlog.processors.format_exc_info,
+        safe_fields,
     ]
     renderer: Any = (
         structlog.processors.JSONRenderer()
@@ -54,7 +96,7 @@ def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
                 "uvicorn": {"handlers": ["default"], "level": resolved_level, "propagate": False},
                 "uvicorn.access": {
                     "handlers": ["default"],
-                    "level": resolved_level,
+                    "level": "WARNING",
                     "propagate": False,
                 },
             },

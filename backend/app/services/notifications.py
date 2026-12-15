@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
+from app.core.logging import get_logger
 from app.repositories.delivery import NotificationJob
 
 
@@ -125,7 +126,22 @@ class NotificationService:
         )
         result = DeliveryBatchResult(claimed=len(jobs))
         for job in jobs:
+            try:
+                operation_id = str(UUID(str(job.payload.get("operation_id"))))
+            except ValueError:
+                operation_id = None
+            log = get_logger(__name__).bind(
+                service="worker",
+                operation_id=operation_id,
+                correlation_id=str(job.id),
+                attempts=job.attempts,
+            )
             if job.telegram_id is None:
+                log.info(
+                    "notification_delivery",
+                    outcome="skipped",
+                    error_code="telegram_identity_missing",
+                )
                 # Phone-only customers are valid loyalty participants but have no
                 # Telegram delivery channel until they explicitly link an identity.
                 settled = await self._repository.mark_notification_failed(
@@ -143,6 +159,7 @@ class NotificationService:
                 message = render_notification(job, webapp_url=self._webapp_url)
                 await self._sender.send(job.telegram_id, message)
             except DeliveryError as exc:
+                log.warning("notification_delivery", outcome="failed", error_code=exc.code)
                 await self._settle_failure(job, exc, current_time, result)
             except Exception as exc:  # A single malformed job must not stop the queue.
                 error = DeliveryError(f"unexpected_{type(exc).__name__}")
@@ -153,6 +170,7 @@ class NotificationService:
                     lease_until=job.lease_until,
                     sent_at=current_time,
                 )
+                log.info("notification_delivery", outcome="sent" if settled else "stale")
                 if settled:
                     result.sent += 1
                 else:

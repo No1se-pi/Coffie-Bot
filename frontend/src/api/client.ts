@@ -1193,6 +1193,21 @@ export const coffeeApi = {
         idempotencyKey,
       },
     ),
+  attention: (venue?: string) =>
+    request<Record<string, number>>(
+      `/admin/attention${queryString({ venue })}`,
+    ),
+  timeline: (id: string) =>
+    request<
+      {
+        at_time: string;
+        kind: string;
+        id: string;
+        actor: string | null;
+        points: number | null;
+        amount: number | null;
+      }[]
+    >(`/admin/operations/${encodeURIComponent(id)}/timeline`),
   businessReport: (filters: Record<string, string | number | undefined>) =>
     request<import("../pages/business").BusinessReport>(
       `/admin/analytics/business${queryString(filters)}`,

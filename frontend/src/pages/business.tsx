@@ -26,7 +26,7 @@ export interface BusinessReport {
   chart: { bucket: string; sales: number; visits: number }[] | null;
   rows:
     (Choice & { at_time: string; amount: number; purchases: number })[] | null;
-  products: { name: string; quantity: number }[] | null;
+  products: { name: string; quantity: number; amount: number }[] | null;
 }
 const metrics = [
   ["buyers", "Покупатели", "Один профиль учитывается один раз."],
@@ -317,7 +317,7 @@ export function BusinessAnalytics({ days }: { days: number }) {
                         ? x.amount + " балл."
                         : ""}
                     <br />
-                    <small>{x.id}</small>
+                    {x.id.length>8 && <small>{x.id}</small>}
                   </p>
                 ))}
                 <button disabled={page === 1} onClick={() => go(page - 1)}>
@@ -339,7 +339,10 @@ export function BusinessAnalytics({ days }: { days: number }) {
               {d.products?.length ? (
                 d.products.map((x, i) => (
                   <p key={i}>
-                    {x.name} · <strong>{x.quantity}</strong>
+                    {x.name} ·{" "}
+                    <strong>
+                      {x.quantity} шт. · {formatMoney(x.amount)}
+                    </strong>
                   </p>
                 ))
               ) : (

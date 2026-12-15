@@ -12,6 +12,29 @@ from app.core.errors import AppError, ErrorCode
 from app.main import create_app
 
 
+def test_log_projection_drops_sensitive_input() -> None:
+    from app.core.logging import safe_fields
+
+    result = safe_fields(
+        None,
+        "error",
+        {
+            "event": "http_request",
+            "user_agent": "private",
+            "token": "private",
+            "payload": {"password": "private"},
+            "error_code": "private /query",
+            "request_id": "request-1",
+            "exc_info": ValueError("private"),
+        },
+    )
+    assert result == {
+        "event": "http_request",
+        "error_code": "ValueError",
+        "request_id": "request-1",
+    }
+
+
 def test_unreachable_postgres_keeps_liveness_but_not_readiness() -> None:
     # A reserved, non-listening loopback port gives a real connection refusal.
     with socket.socket() as reserved:

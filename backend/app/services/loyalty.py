@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from fastapi import status
 
 from app.core.errors import AppError, ErrorCode
+from app.core.logging import get_logger
 from app.models.access import User
 from app.models.audit import AuditEvent
 from app.models.cards import UserCard
@@ -1536,6 +1537,13 @@ class LoyaltyService:
         replay: bool,
     ) -> OperationOutcome:
         artifacts = await self._repository.get_operation_artifacts(operation.id)
+        # A service result is not proof of commit. The journal remains authoritative.
+        get_logger(__name__).info(
+            "loyalty_result",
+            service="backend",
+            operation_id=str(operation.id),
+            outcome="replay" if replay else "prepared",
+        )
         message = (
             format_audit_event(
                 artifacts.audit_event.event_type,

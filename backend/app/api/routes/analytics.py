@@ -13,6 +13,7 @@ from app.db.session import get_db_session
 from app.models.enums import PermissionCode
 from app.repositories.analytics import AnalyticsRepository
 from app.repositories.business import BusinessRepository
+from app.repositories.observability import ObservationRepository
 from app.schemas.analytics import (
     AdminAnalyticsResponse,
     AdminDashboardResponse,
@@ -20,9 +21,27 @@ from app.schemas.analytics import (
     dashboard_response,
 )
 from app.security.rbac import Actor, require_permissions
-from app.services.analytics import AnalyticsService, business_report
+from app.services.analytics import AnalyticsService, Observations, business_report
 
 router = APIRouter(prefix="/admin", tags=["admin-analytics"])
+
+Observer = Annotated[Actor, Depends(require_permissions(PermissionCode.ADMIN_EVENTS_READ))]
+
+
+@router.get("/attention")
+async def attention(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    actor: Observer,
+    venue: UUID | None = None,
+) -> dict[str, int]:
+    return await Observations(ObservationRepository(session), actor).attention(venue)
+
+
+@router.get("/operations/{operation}/timeline")
+async def timeline(
+    operation: UUID, session: Annotated[AsyncSession, Depends(get_db_session)], actor: Observer
+) -> list[dict[str, object]]:
+    return await Observations(ObservationRepository(session), actor).trace(operation)
 
 
 @router.get("/analytics/business")

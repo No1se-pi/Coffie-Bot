@@ -1,6 +1,7 @@
 """Rollback-only facts: never use the production DSN for integration tests."""
 
 import os
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -10,11 +11,23 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.errors import AppError
 from app.models.access import Session, StaffMember, User
 from app.models.content import Location, Venue
-from app.models.enums import LoyaltyOperationType, OperationStatus, PermissionCode, Role
+from app.models.enums import (
+    FulfillmentMode,
+    LoyaltyOperationType,
+    OperationStatus,
+    OrderStatus,
+    PaymentMethod,
+    PaymentStatus,
+    PermissionCode,
+    Role,
+    UserStatus,
+)
 from app.models.loyalty import LoyaltyOperation, Visit
+from app.models.orders import CustomerOrder, OrderLine, OrderSuborder
 from app.repositories.business import BusinessRepository
+from app.repositories.observability import ObservationRepository
 from app.security.rbac import Actor
-from app.services.analytics import business_report
+from app.services.analytics import Observations, business_report
 
 
 @pytest.mark.asyncio
@@ -169,6 +182,105 @@ async def test_business_facts_and_scope() -> None:
             selected = filtered["rows"]
             assert isinstance(selected, list)
             assert [x["amount"] for x in selected] == [30000]
+            for role in (Role.COURIER, Role.STAFF, Role.CUSTOMER):
+                restricted = replace(actor, role=role)
+                with pytest.raises(AppError):
+                    await business_report(restricted, repo, now=now)
+                with pytest.raises(AppError):
+                    Observations(ObservationRepository(db), restricted)
+            monitor = Observations(
+                ObservationRepository(db), replace(actor, permissions=frozenset(PermissionCode))
+            )
+            assert (await monitor.attention(venue))["approvals"] == 1
+            assert (await monitor.attention(uuid4()))["approvals"] == 0
+            assert (await monitor.trace(ops[0].id))[0]["id"] == ops[0].id
+            assert "QA" not in str(rows)
+            for metric, summary in current.items():
+                listing = await business_report(
+                    actor, repo, days=1, now=now, venue=venue, staff=staff, detail=metric
+                )
+                entries = listing["rows"]
+                assert isinstance(entries, list)
+                assert len(entries) == summary["n"]
+                assert sum(x["amount"] for x in entries) == summary["amount"]
+            merged = await db.get(User, b)
+            assert merged is not None
+            merged.status = UserStatus.MERGED
+            merged.merged_into_user_id = a
+            merged.merged_at = now
+            await db.flush()
+            single = (await business_report(actor, repo, days=1, now=now, detail="buyers"))["rows"]
+            assert isinstance(single, list)
+            assert [x["purchases"] for x in single] == [3]
+            for i in range(27):
+                oid, sid = uuid4(), uuid4()
+                state = OrderStatus.CANCELLED if i == 0 else OrderStatus.DELIVERED
+                db.add(
+                    CustomerOrder(
+                        id=oid,
+                        user_id=a,
+                        created_at=now,
+                        fulfillment_mode=FulfillmentMode.PICKUP,
+                        status=state,
+                        idempotency_key=str(oid),
+                        request_hash="a" * 64,
+                        contact_phone="+79990000000",
+                        subtotal_minor=200,
+                        promotion_discount_minor=0,
+                        points_discount_minor=0,
+                        delivery_fee_minor=0,
+                        total_minor=200,
+                        payment_method=PaymentMethod.CASH,
+                        payment_status=PaymentStatus.UNPAID,
+                    )
+                )
+                await db.flush()
+                db.add(
+                    OrderSuborder(
+                        id=sid,
+                        order_id=oid,
+                        venue_id=venue,
+                        status=state,
+                        subtotal_minor=200,
+                        promotion_discount_minor=0,
+                        total_minor=200,
+                    )
+                )
+                await db.flush()
+                db.add(
+                    OrderLine(
+                        suborder_id=sid,
+                        client_line_id=uuid4(),
+                        item_name="Historical",
+                        quantity=2,
+                        unit_base_price_minor=100,
+                        unit_modifiers_price_minor=0,
+                        subtotal_minor=200,
+                        promotion_discount_minor=0,
+                        total_minor=200,
+                    )
+                )
+            await db.flush()
+            seen: set[str] = set()
+            for page, size in [(1, 25), (2, 1)]:
+                report = await business_report(
+                    actor,
+                    repo,
+                    days=1,
+                    now=now,
+                    kind="order",
+                    venue=venue,
+                    detail="sales",
+                    page=page,
+                )
+                assert report["products"] == [
+                    {"name": "Historical", "quantity": 52, "amount": 5200}
+                ]
+                items = report["rows"]
+                assert isinstance(items, list)
+                assert len(items) == size
+                seen.update(x["id"] for x in items)
+            assert len(seen) == 26
             with pytest.raises(AppError):
                 await business_report(actor, repo, start=now.date() + timedelta(days=1), now=now)
     finally:

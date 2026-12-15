@@ -927,6 +927,7 @@ export interface PendingTipProfile {
   pending_name?: string | null;
   pending_bio?: string | null;
   pending_tip_url?: string | null;
+  pending_tip_qr_url?: string | null;
   status: TipProfile["moderation_status"];
   submitted_at?: string | null;
 }

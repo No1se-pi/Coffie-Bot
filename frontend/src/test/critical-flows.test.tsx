@@ -259,7 +259,10 @@ describe("critical Mini App flows", () => {
 
     expect(screen.getByText("Добавить сотрудника")).toBeInTheDocument();
     expect(screen.getByText("Назначить курьера")).toBeInTheDocument();
-    expect(screen.getByText("Проверить suspicious event")).toBeInTheDocument();
+    expect(
+      screen.getByText("Проверить подозрительное событие"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Начисления на согласовании")).toBeInTheDocument();
   });
 
   it("delegates empty initData acceptance to the backend DEV_AUTH boundary", async () => {

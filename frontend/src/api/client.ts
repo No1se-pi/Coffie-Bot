@@ -1151,7 +1151,6 @@ export const coffeeApi = {
           method: "PUT",
           body: jsonBody({
             display_name: profile.display_name,
-            position: profile.position,
             bio: profile.bio,
             tip_url: profile.tip_url,
             photo_media_id: profile.photo_media_id ?? null,
@@ -1171,6 +1170,29 @@ export const coffeeApi = {
     return request<MediaUpload>("/staff/me/media", { method: "POST", body });
   },
   getAdminOverview,
+  pendingAccruals: async () =>
+    isDemoMode
+      ? []
+      : request<
+          Array<{
+            id: string;
+            occurred_at: string;
+            customer: string;
+            staff: string | null;
+            location: string | null;
+            venue: string | null;
+            purchase_amount_minor: number;
+            points_delta: number;
+          }>
+        >("/admin/users/accruals/pending"),
+  reviewAccrual: (id: string, approve: boolean, idempotencyKey: string) =>
+    request<BackendOperation>(
+      `/admin/users/accruals/${encodeURIComponent(id)}/review?approve=${approve}`,
+      {
+        method: "POST",
+        idempotencyKey,
+      },
+    ),
   getAdminAnalytics: (days = 30): Promise<AdminAnalytics> =>
     isDemoMode
       ? demoApi.getAdminAnalytics(days)

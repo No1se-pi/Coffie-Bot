@@ -32,6 +32,7 @@ from app.models.enums import (
     PointLotSourceType,
     RewardStatus,
     RewardType,
+    Role,
     UserStatus,
     WalletMode,
 )
@@ -122,6 +123,10 @@ class LoyaltyRepositoryPort(Protocol):
         operation_type: LoyaltyOperationType,
         idempotency_key: str,
     ) -> LoyaltyOperation | None: ...
+
+    async def review_by_key(self, key: str) -> AuditEvent | None: ...
+
+    async def pending_accruals(self) -> list[dict[str, object]]: ...
 
     async def get_operation(
         self,
@@ -775,9 +780,12 @@ class LoyaltyService:
                     event_metadata=event_metadata,
                     metadata=metadata,
                     severity=(AuditSeverity.INFO if committed else AuditSeverity.WARNING),
+                    notify=context.user.telegram_id is not None,
                 )
             )
             self._repository.add_all(objects)
+            if not committed:
+                await self._notify_reviewers(operation)
             await self._repository.flush()
             if committed and self._point_ledger is not None:
                 await self._point_ledger.assert_invariants(context.state)
@@ -1123,9 +1131,12 @@ class LoyaltyService:
                     event_metadata=event_metadata,
                     metadata=metadata,
                     severity=(AuditSeverity.INFO if committed else AuditSeverity.WARNING),
+                    notify=context.user.telegram_id is not None,
                 )
             )
             self._repository.add_all(objects)
+            if not committed:
+                await self._notify_reviewers(operation)
             await self._repository.flush()
             if committed and self._point_ledger is not None:
                 await self._point_ledger.assert_invariants(context.state)
@@ -1275,6 +1286,7 @@ class LoyaltyService:
                     operation,
                     actor=actor,
                     event_type="points.redeemed",
+                    notify=context.user.telegram_id is not None,
                     event_metadata=event_metadata,
                     metadata=metadata,
                 )
@@ -1940,6 +1952,158 @@ class LoyaltyService:
             self._repository.add_all(objects)
             await self._repository.flush()
             return await self._outcome(operation, replay=False)
+
+    async def _notify_reviewers(self, op: LoyaltyOperation) -> None:
+        recipients = getattr(self._repository, "reviewer_ids", None)
+        if recipients is None:
+            return
+        for user_id in await recipients():
+            if user_id not in {op.actor_user_id, op.user_id}:
+                self._repository.add_all(
+                    [
+                        NotificationOutbox(
+                            id=uuid4(),
+                            user_id=user_id,
+                            event_type="staff.accrual_pending",
+                            payload={"operation_id": str(op.id)},
+                            idempotency_key=f"review:{op.id}:{user_id}",
+                            status=OutboxStatus.PENDING,
+                            attempts=0,
+                        )
+                    ]
+                )
+
+    @staticmethod
+    def _require_reviewer(actor: Actor) -> None:
+        _require_permission(actor, PermissionCode.ADMIN_USERS_MANAGE)
+        if actor.role not in {Role.ADMIN, Role.OWNER} or not actor.staff_member_id:
+            _raise_forbidden("Требуются права администратора")
+
+    async def pending_accruals(self, actor: Actor) -> list[dict[str, object]]:
+        self._require_reviewer(actor)
+        return await self._repository.pending_accruals()
+
+    async def review_accrual(
+        self,
+        actor: Actor,
+        *,
+        operation_id: UUID,
+        approve: bool,
+        idempotency_key: str,
+        metadata: RequestMetadata = EMPTY_REQUEST_METADATA,
+    ) -> OperationOutcome:
+        self._require_reviewer(actor)
+        target = OperationStatus.COMMITTED if approve else OperationStatus.REJECTED
+        action_key = f"accrual-review:{idempotency_key}"
+        digest = _request_hash("accrual-review", actor, {"id": operation_id, "approve": approve})
+        async with self._repository.transaction():
+            await self._repository.acquire_idempotency_lock("accrual-review", action_key)
+            prior = await self._repository.review_by_key(action_key)
+            if prior and prior.event_metadata.get("request_hash") != digest:
+                _raise_conflict("idempotency_conflict", "Ключ уже использован для другого решения")
+            initial = await self._repository.get_operation(operation_id, for_update=False)
+            if initial is None or initial.operation_type != LoyaltyOperationType.PURCHASE_ACCRUAL:
+                _raise_not_found("Заявка не найдена")
+            _require_not_self(actor, initial.user_id)
+            if initial.actor_user_id == actor.user_id:
+                _raise_forbidden("Свою заявку должен проверить другой администратор")
+            context = await self._require_context(initial.user_id, for_update=True)
+            op = await self._repository.get_operation(operation_id, for_update=True)
+            if op is None:
+                _raise_not_found("Заявка не найдена")
+            if op.status != OperationStatus.PENDING:
+                if op.status == target and (not approve or op.approved_at is not None):
+                    return await self._outcome(op, replay=True)
+                _raise_conflict("review_finished", "Заявка уже обработана")
+            # Finalize the original request once. Never recalculate at today's rate.
+            now = datetime.now(UTC)
+            if approve:
+                if (
+                    self._point_ledger is None
+                    or op.location_id is None
+                    or op.points_delta <= 0
+                    or op.reward_bonus_points
+                ):
+                    _raise_conflict("review_required", "Нужна ручная проверка условий начисления")
+                scope = await self._resolve_operation_scope(
+                    context.settings, location_id=op.location_id, for_update=True
+                )
+                if (
+                    not scope.venue
+                    or not scope.venue.loyalty_points_enabled
+                    or not context.settings.points_enabled
+                ):
+                    _raise_conflict("points_disabled", "Начисление отключено")
+                # Another purchase may have consumed the original day's cap while pending.
+                limit = context.settings.daily_accrual_limit_points
+                if limit is not None:
+                    day = business_date_for(
+                        op.occurred_at,
+                        timezone_name=context.settings.timezone,
+                        boundary_minutes=context.settings.business_day_boundary_minutes,
+                    )
+                    start, end = business_day_bounds_utc(
+                        day,
+                        timezone_name=context.settings.timezone,
+                        boundary_minutes=context.settings.business_day_boundary_minutes,
+                    )
+                    used = await self._repository.accrued_points_between(
+                        user_id=op.user_id, started_at=start, ended_at=end
+                    )
+                    if used + op.points_delta > limit:
+                        _raise_conflict("daily_limit", "Заявка превышает остаток дневного лимита")
+                change = await self._point_ledger.credit(
+                    state=context.state,
+                    settings=context.settings,
+                    operation=op,
+                    points=op.points_delta,
+                    source_type=PointLotSourceType.ACCRUAL,
+                    source_venue_id=scope.venue.id,
+                    now=now,
+                )
+                op.balance_before = change.global_balance_before
+                op.balance_after = change.global_balance_after
+                op.approved_at = now
+                op.approved_by_staff_id = actor.staff_member_id
+                context.state.version += 1
+            op.status = target
+            event = "points.accrued" if approve else "points.accrual_rejected"
+            payload = {
+                "operation_id": str(op.id),
+                "points": op.points_delta if approve else 0,
+                "status": target.value,
+                "purchase_amount_minor": op.purchase_amount_minor,
+            }
+            audit = _audit_event(
+                actor=actor,
+                subject_user_id=op.user_id,
+                object_id=op.id,
+                object_type="loyalty_operation",
+                event_type=event,
+                event_metadata=payload,
+                metadata=metadata,
+            )
+            audit.idempotency_key = action_key
+            audit.event_metadata["request_hash"] = digest
+            self._repository.add_all([audit])
+            if context.user.telegram_id is not None:
+                self._repository.add_all(
+                    [
+                        NotificationOutbox(
+                            id=uuid4(),
+                            user_id=op.user_id,
+                            event_type=event,
+                            payload=payload,
+                            idempotency_key=action_key,
+                            status=OutboxStatus.PENDING,
+                            attempts=0,
+                        ),
+                    ]
+                )
+            await self._repository.flush()
+            if self._point_ledger is not None:
+                await self._point_ledger.assert_invariants(context.state)
+            return await self._outcome(op, replay=False)
 
     async def admin_adjust_points(
         self,
@@ -3106,6 +3270,7 @@ def _operation_side_effects(
     metadata: RequestMetadata,
     severity: AuditSeverity = AuditSeverity.INFO,
     suspicious: bool = False,
+    notify: bool = True,
 ) -> list[object]:
     safe_metadata = dict(event_metadata)
     safe_metadata.setdefault("actor_name", "Сотрудник")
@@ -3120,6 +3285,9 @@ def _operation_side_effects(
         severity=severity,
         suspicious=suspicious,
     )
+    if not notify:
+        audit.event_metadata["notification_skipped"] = "telegram_identity_missing"
+        return [audit]
     outbox = NotificationOutbox(
         id=uuid4(),
         user_id=operation.user_id,

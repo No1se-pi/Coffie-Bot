@@ -176,6 +176,114 @@ function errorMessage(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
 }
 
+export function AccrualReviews() {
+  const queue = useResource(coffeeApi.pendingAccruals);
+  useEffect(() => {
+    const anchor = window.location.hash.slice(1);
+    if (queue.data && anchor.startsWith("review-"))
+      document.getElementById(anchor)?.scrollIntoView?.();
+  }, [queue.data]);
+  const [decision, setDecision] = useState<{
+    id: string;
+    approve: boolean;
+    key: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const submit = async () => {
+    if (!decision || busy) return;
+    setBusy(true);
+    try {
+      await coffeeApi.reviewAccrual(
+        decision.id,
+        decision.approve,
+        decision.key,
+      );
+      setMessage(
+        decision.approve ? "Начисление подтверждено" : "Заявка отклонена",
+      );
+      setDecision(null);
+      await queue.reload();
+    } catch (reason) {
+      setMessage(
+        errorMessage(
+          reason,
+          "Не удалось проверить результат. Обновите список.",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel>
+      <h2>Начисления на согласовании {queue.data?.length}</h2>
+      <Button
+        disabled={busy || queue.loading}
+        onClick={() => {
+          setDecision(null);
+          void queue.reload();
+        }}
+      >
+        Обновить список
+      </Button>
+      {queue.error && <ErrorState error={queue.error} onRetry={queue.reload} />}
+      {message && <p role="status">{message}</p>}
+      {queue.data?.map((item) => (
+        <article key={item.id} id={`review-${item.id}`}>
+          <h3>
+            {item.customer} · {item.points_delta} баллов
+          </h3>
+          <p>
+            Покупка на {formatMoney(item.purchase_amount_minor)} ·{" "}
+            {formatDateTime(item.occurred_at)}
+          </p>
+          <p>
+            {item.venue} · {item.location} ·{" "}
+            {item.staff || "Сотрудник без имени"}
+          </p>
+          {decision?.id === item.id ? (
+            <>
+              <p>
+                {decision.approve
+                  ? `Начислить ${item.points_delta} баллов?`
+                  : "Отклонить без начисления?"}
+              </p>
+              <div className="action-row">
+                <Button disabled={busy} onClick={() => void submit()}>
+                  Да, продолжить
+                </Button>
+                <Button disabled={busy} onClick={() => setDecision(null)}>
+                  Отмена
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="action-row">
+              {[true, false].map((approve) => (
+                <Button
+                  key={String(approve)}
+                  disabled={busy}
+                  onClick={() => {
+                    setMessage("");
+                    setDecision({
+                      id: item.id,
+                      approve,
+                      key: createIdempotencyKey(),
+                    });
+                  }}
+                >
+                  {approve ? "Подтвердить" : "Отклонить"}
+                </Button>
+              ))}
+            </div>
+          )}
+        </article>
+      ))}
+    </Panel>
+  );
+}
+
 export function AdminOverviewPage() {
   const resource = useResource(coffeeApi.getAdminOverview);
   return (
@@ -186,6 +294,7 @@ export function AdminOverviewPage() {
       )}
       {resource.data && (
         <>
+          <AccrualReviews />
           <div className="metrics-grid metrics-grid--admin">
             <Metric
               value={resource.data.orders_today}
@@ -1422,6 +1531,13 @@ export function AdminStaffPage() {
                   {profile.pending_bio && <p>{profile.pending_bio}</p>}
                   {profile.pending_tip_url && (
                     <small>{profile.pending_tip_url}</small>
+                  )}
+                  {profile.pending_tip_qr_url && (
+                    <img
+                      className="qr-frame"
+                      src={profile.pending_tip_qr_url}
+                      alt="QR для проверки чаевых"
+                    />
                   )}
                 </div>
                 <div className="action-row">

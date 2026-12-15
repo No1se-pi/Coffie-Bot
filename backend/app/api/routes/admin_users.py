@@ -68,6 +68,31 @@ async def list_users(
     return user_page_response(value, page=page, page_size=page_size)
 
 
+@router.get("/accruals/pending")
+async def pending_accruals(session: DatabaseSession, actor: ManageActor) -> list[dict[str, object]]:
+    return await _service(session).pending_accruals(actor)
+
+
+@router.post("/accruals/{operation_id}/review", response_model=OperationResponse)
+async def review_accrual(
+    operation_id: UUID,
+    approve: bool,
+    request: Request,
+    session: DatabaseSession,
+    actor: ManageActor,
+    idempotency_key: IdempotencyKey,
+) -> OperationResponse:
+    return operation_response(
+        await _service(session).review_accrual(
+            actor,
+            operation_id=operation_id,
+            approve=approve,
+            idempotency_key=str(idempotency_key),
+            metadata=_request_metadata(request),
+        )
+    )
+
+
 @router.get("/{user_id}", response_model=AdminUserResponse)
 async def get_user(
     user_id: UUID,

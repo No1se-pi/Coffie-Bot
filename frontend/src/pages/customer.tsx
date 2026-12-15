@@ -719,7 +719,8 @@ export function VenueDetailPage() {
 }
 
 export function MenuPage() {
-  const actor = useContext(AuthContext)?.actor;
+  const auth = useContext(AuthContext);
+  const actor = auth?.actor;
   const employee = actor && ["staff", "admin", "owner"].includes(actor.role);
   const benefits = useResource(
     () =>
@@ -915,15 +916,18 @@ export function MenuPage() {
           </p>
         </Panel>
       )}
-      {employee && benefits.data && !benefits.data.enabled && (
-        <p className="muted">
-          {benefits.data.unavailable_reason === "staff_inactive"
-            ? "Доступ сотрудника приостановлен."
-            : benefits.data.unavailable_reason === "policy_disabled"
-              ? "Владелец отключил бонусы сотрудника."
-              : "Бонусы сотрудника не подключены. Настроить их может владелец."}
-        </p>
-      )}
+      {employee &&
+        auth?.activeRole !== "customer" &&
+        benefits.data &&
+        !benefits.data.enabled && (
+          <p className="muted">
+            {benefits.data.unavailable_reason === "staff_inactive"
+              ? "Доступ сотрудника приостановлен."
+              : benefits.data.unavailable_reason === "policy_disabled"
+                ? "Владелец отключил бонусы сотрудника."
+                : "Бонусы сотрудника не подключены. Настроить их может владелец."}
+          </p>
+        )}
       {employee && benefits.error && (
         <ErrorState error={benefits.error} onRetry={benefits.reload} compact />
       )}
@@ -1555,6 +1559,13 @@ export function MorePage() {
                       >
                         Оставить чаевые ↗
                       </a>
+                    )}
+                    {staff.tip_qr_url && (
+                      <img
+                        className="qr-frame"
+                        src={staff.tip_qr_url}
+                        alt="QR для чаевых"
+                      />
                     )}
                     <small>Перевод проходит через сторонний сервис.</small>
                   </div>

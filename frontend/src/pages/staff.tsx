@@ -1649,12 +1649,8 @@ export function StaffProfilePage() {
                 required
               />
             </Field>
-            <Field label="Должность">
-              <input
-                value={form.position}
-                onChange={(event) => update("position", event.target.value)}
-                required
-              />
+            <Field label="Должность" hint="Меняется в карточке сотрудника">
+              <input value={form.position || "Не указана"} readOnly />
             </Field>
             <Field label="О себе">
               <textarea
@@ -1690,6 +1686,28 @@ export function StaffProfilePage() {
                   if (file) void upload(file, "tip_qr");
                 }}
               />
+              {form.tip_qr_url && (
+                <img
+                  className="qr-frame"
+                  src={form.tip_qr_url}
+                  alt="QR для чаевых"
+                />
+              )}
+              {form.tip_qr_media_id && (
+                <Button
+                  type="button"
+                  disabled={uploading || saving}
+                  onClick={() =>
+                    setForm({
+                      ...form,
+                      tip_qr_media_id: null,
+                      tip_qr_url: null,
+                    })
+                  }
+                >
+                  Убрать QR
+                </Button>
+              )}
             </Field>
             {error && (
               <div className="inline-error" role="alert">

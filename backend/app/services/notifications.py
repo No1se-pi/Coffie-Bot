@@ -213,6 +213,12 @@ def render_notification(
         )
         if "balance_after" in payload:
             text += f"\n\nБаланс после начисления: {_integer(payload['balance_after'])}."
+    elif event_type == "staff.accrual_pending":
+        text = "Новая заявка. Откройте обзор администратора → Начисления на согласовании."
+    elif event_type == "points.accrual_pending":
+        text = "Заявка на начисление баллов ожидает проверки администратором."
+    elif event_type == "points.accrual_rejected":
+        text = "Заявка на начисление отклонена. Баланс не изменился."
     elif event_type in {"points.accrued", "loyalty.points_accrued"}:
         amount = _integer(payload.get("points", payload.get("points_delta")))
         text = f"Начислено баллов: {amount}." if amount else "Баллы начислены."
@@ -296,7 +302,9 @@ def render_notification(
         else None
     )
     order_id = _short_text(payload.get("order_id"))
-    if webapp_url and order_id and event_type.startswith("staff.order."):
+    if webapp_url and event_type == "staff.accrual_pending" and operation_id:
+        order_url = f"{webapp_url.rstrip('/')}/admin#review-{operation_id}"
+    elif webapp_url and order_id and event_type.startswith("staff.order."):
         order_url = f"{webapp_url.rstrip('/')}/staff/orders"
     elif webapp_url and order_id and event_type.startswith("courier.order."):
         order_url = f"{webapp_url.rstrip('/')}/courier/mine"

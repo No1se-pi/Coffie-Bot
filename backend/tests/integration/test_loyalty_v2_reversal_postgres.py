@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -29,8 +30,14 @@ from app.models.enums import (
 )
 from app.models.loyalty import LoyaltyOperation, PointTransaction, UserLoyaltyState
 from app.models.loyalty_v2 import LoyaltyWallet, PointAllocation, PointLot
+from app.models.media import MediaFile
+from app.models.staff import StaffTipProfile
+from app.repositories.admin import AdminRepository
 from app.repositories.loyalty import LoyaltyRepository
+from app.repositories.public import PublicRepository
+from app.schemas.admin import TipProfileUpdate
 from app.security.rbac import Actor
+from app.services.admin import AdminService
 from app.services.loyalty import LoyaltyService
 
 NOW = datetime(2026, 8, 26, 12, tzinfo=UTC)
@@ -531,6 +538,146 @@ async def test_accrual_uses_one_trusted_location_venue_for_rate_and_provenance()
         async with engine.begin() as connection:
             await connection.execute(delete(Location).where(Location.id == location_id))
             await connection.execute(delete(Venue).where(Venue.id == venue_id))
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approve", [True, False])
+async def test_review_serializes_competing_requests(approve: bool) -> None:
+    engine = create_async_engine(_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    actor = await _seed_actor(sessions)
+    user_id, wallet_id = await _seed_active_customer(sessions, balance=0)
+    venue_id, location_id = uuid4(), uuid4()
+    op = _operation(user_id, LoyaltyOperationType.PURCHASE_ACCRUAL, delta=37, marker="review")
+    op.status = OperationStatus.PENDING
+    op.purchase_amount_minor = 37000
+    op.location_id = location_id
+    async with sessions() as session, session.begin():
+        session.add(
+            Venue(
+                id=venue_id,
+                slug=venue_id.hex,
+                name="Review",
+                is_active=True,
+                loyalty_points_enabled=True,
+            )
+        )
+        await session.flush()
+        session.add(
+            Location(
+                id=location_id,
+                venue_id=venue_id,
+                slug=location_id.hex,
+                name="Review",
+                address="Test",
+                timezone="UTC",
+                opening_hours={},
+                is_active=True,
+                sort_order=0,
+            )
+        )
+        await session.flush()
+        session.add(op)
+
+    async def decide(value: bool) -> bool:
+        async with sessions() as session:
+            service = LoyaltyService(LoyaltyRepository(session))
+            await service.pending_accruals(actor)
+            result = await service.review_accrual(
+                actor, operation_id=op.id, approve=value, idempotency_key=str(uuid4())
+            )
+            return result.idempotent_replay
+
+    try:
+        assert sorted(await asyncio.gather(decide(approve), decide(approve))) == [False, True]
+        with pytest.raises(AppError) as error:
+            await decide(not approve)
+        assert error.value.status_code == 409
+        async with sessions() as session:
+            wallet = await session.get(LoyaltyWallet, wallet_id)
+            assert wallet is not None
+            assert wallet.balance_points == (37 if approve else 0)
+            tx = await session.scalars(
+                select(PointTransaction).where(PointTransaction.operation_id == op.id)
+            )
+            assert len(tx.all()) == int(approve)
+    finally:
+        await _cleanup(engine, actor_user_id=actor.user_id, customer_user_ids={user_id})
+        async with engine.begin() as connection:
+            await connection.execute(delete(Location).where(Location.id == location_id))
+            await connection.execute(delete(Venue).where(Venue.id == venue_id))
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_moderated_tip_profile_roundtrip() -> None:
+    engine = create_async_engine(_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    actor = await _seed_actor(sessions)
+    qr = uuid4()
+    try:
+        async with sessions() as session, session.begin():
+            session.add(
+                MediaFile(
+                    id=qr,
+                    storage_key=qr.hex,
+                    detected_mime="image/png",
+                    byte_size=123,
+                    sha256="a" * 64,
+                    kind="tip_qr",
+                    uploaded_by_user_id=actor.user_id,
+                )
+            )
+        async with sessions() as session:
+            service = AdminService(repository=AdminRepository(session))
+            with pytest.raises(AppError):
+                await service.update_own_tip_profile(
+                    actor=actor,
+                    display_name="Test",
+                    position="Director",
+                    bio="",
+                    tip_url="",
+                    photo_media_id=None,
+                    tip_qr_media_id=None,
+                )
+        for link, image in [
+            ("https://example.org/tips", qr),
+            ("", qr),
+            ("https://example.org/new", None),
+        ]:
+            data = TipProfileUpdate(display_name="Test", tip_url=link, tip_qr_media_id=image)
+            async with sessions() as session:
+                service = AdminService(repository=AdminRepository(session))
+                view = await service.update_own_tip_profile(
+                    actor=actor,
+                    display_name=data.display_name,
+                    position=data.position,
+                    bio="Test",
+                    tip_url=data.tip_url,
+                    photo_media_id=None,
+                    tip_qr_media_id=data.tip_qr_media_id,
+                )
+                assert view.profile_id is not None
+                await service.approve_tip_profile(
+                    actor=actor, profile_id=view.profile_id, moderation_note=None
+                )
+            async with sessions() as session:
+                profiles = await PublicRepository(session).list_staff_profiles()
+                public = next(
+                    item.profile for item in profiles if item.profile.id == view.profile_id
+                )
+                assert public.published_tip_url == (link or None)
+                assert public.published_tip_qr_media_id == image
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(
+                delete(StaffTipProfile).where(
+                    StaffTipProfile.staff_member_id == actor.staff_member_id
+                )
+            )
+            await conn.execute(delete(MediaFile).where(MediaFile.id == qr))
+        await _cleanup(engine, actor_user_id=actor.user_id, customer_user_ids=set())
         await engine.dispose()
 
 

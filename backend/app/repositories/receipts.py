@@ -48,8 +48,21 @@ class ReceiptRepository:
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncIterator[None]:
-        async with self._session.begin():
+        # FastAPI shares the session with authentication, which may have
+        # already started a read transaction. Only own implicit transactions.
+        transaction = self._session.sync_session.get_transaction()
+        if transaction is None:
+            async with self._session.begin():
+                yield
+            return
+        if transaction.origin.name != "AUTOBEGIN":
+            raise RuntimeError("Unexpected explicit outer receipt transaction")
+        try:
             yield
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
 
     async def acquire_idempotency_lock(self, staff_id: UUID, key: str) -> None:
         digest = hashlib.sha256(f"receipt:{staff_id}:{key}".encode()).digest()

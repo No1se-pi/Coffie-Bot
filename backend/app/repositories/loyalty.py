@@ -18,7 +18,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.models.access import Session, StaffMember, User
 from app.models.audit import AuditEvent
 from app.models.cards import UserCard
-from app.models.content import MenuItem
+from app.models.content import Location, MenuItem, Venue
 from app.models.customers import CustomerIdentity, CustomerMerge
 from app.models.delivery import NotificationOutbox
 from app.models.enums import (
@@ -28,6 +28,7 @@ from app.models.enums import (
     LoyaltyOperationType,
     OperationStatus,
     RewardStatus,
+    Role,
     TipProfileStatus,
     UserStatus,
 )
@@ -292,6 +293,51 @@ class LoyaltyRepository:
         )
         return value
 
+    async def review_by_key(self, key: str) -> AuditEvent | None:
+        event: AuditEvent | None = await self._session.scalar(
+            select(AuditEvent).where(AuditEvent.idempotency_key == key)
+        )
+        return event
+
+    async def reviewer_ids(self) -> list[UUID]:
+        return list(
+            await self._session.scalars(
+                select(StaffMember.user_id)
+                .join(User, User.id == StaffMember.user_id)
+                .where(
+                    StaffMember.role.in_([Role.OWNER, Role.ADMIN]),
+                    StaffMember.is_active.is_(True),
+                    User.status == UserStatus.ACTIVE,
+                    User.telegram_id.is_not(None),
+                )
+            )
+        )
+
+    async def pending_accruals(self) -> list[dict[str, object]]:
+        rows = await self._session.execute(
+            select(
+                LoyaltyOperation.id,
+                LoyaltyOperation.occurred_at,
+                LoyaltyOperation.purchase_amount_minor,
+                LoyaltyOperation.points_delta,
+                User.first_name.label("customer"),
+                StaffMember.display_name.label("staff"),
+                Venue.name.label("venue"),
+                Location.name.label("location"),
+            )
+            .select_from(LoyaltyOperation)
+            .join(User, User.id == LoyaltyOperation.user_id)
+            .outerjoin(StaffMember, StaffMember.id == LoyaltyOperation.actor_staff_id)
+            .outerjoin(Location, Location.id == LoyaltyOperation.location_id)
+            .outerjoin(Venue, Venue.id == Location.venue_id)
+            .where(
+                LoyaltyOperation.status == OperationStatus.PENDING,
+                LoyaltyOperation.operation_type == LoyaltyOperationType.PURCHASE_ACCRUAL,
+            )
+            .order_by(LoyaltyOperation.occurred_at, LoyaltyOperation.id)
+        )
+        return [dict(row) for row in rows.mappings()]
+
     async def get_operation(
         self,
         operation_id: UUID,
@@ -300,7 +346,8 @@ class LoyaltyRepository:
     ) -> LoyaltyOperation | None:
         statement = select(LoyaltyOperation).where(LoyaltyOperation.id == operation_id)
         if for_update:
-            statement = statement.with_for_update()
+            # Refresh the identity map after waiting for a competing reviewer.
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         value = await self._session.scalar(statement)
         return value
 

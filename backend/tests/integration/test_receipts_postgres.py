@@ -157,6 +157,8 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(
             ReceiptRepository(session),
             LoyaltyService(LoyaltyRepository(session, join_transaction=True)),
         )
+        # Authentication reads the actor on the same request session before the route.
+        await session.scalar(select(User.id).where(User.id == staff_user_id))
         created = await service.create(actor, command, idempotency_key=create_key)
         replay = await service.create(actor, command, idempotency_key=create_key)
         receipt_id = created.receipt.id

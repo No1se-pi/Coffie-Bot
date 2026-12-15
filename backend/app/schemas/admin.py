@@ -431,7 +431,7 @@ class SessionsRevokedResponse(ApiSchema):
 
 class TipProfileUpdate(ApiSchema):
     display_name: str = Field(min_length=1, max_length=128)
-    position: str = Field(max_length=128)
+    position: str | None = Field(default=None, max_length=128)
     bio: str = Field(default="", max_length=8_000)
     tip_url: str = Field(default="", max_length=2_048)
     tip_qr_url: str | None = None
@@ -470,6 +470,7 @@ class PendingTipProfileResponse(ApiSchema):
     pending_tip_url: str | None
     pending_photo_media_id: UUID | None
     pending_tip_qr_media_id: UUID | None
+    pending_tip_qr_url: str | None
     published_name: str | None
     published_bio: str | None
     published_tip_url: str | None
@@ -758,6 +759,7 @@ def pending_tip_profile_response(record: TipProfileRecord) -> PendingTipProfileR
         pending_tip_url=profile.pending_tip_url,
         pending_photo_media_id=profile.pending_photo_media_id,
         pending_tip_qr_media_id=profile.pending_tip_qr_media_id,
+        pending_tip_qr_url=media_url(profile.pending_tip_qr_media_id),
         published_name=profile.published_name,
         published_bio=profile.published_bio,
         published_tip_url=profile.published_tip_url,

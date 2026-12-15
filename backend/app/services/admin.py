@@ -1502,7 +1502,7 @@ class AdminService:
         *,
         actor: Actor,
         display_name: str,
-        position: str,
+        position: str | None,
         bio: str,
         tip_url: str,
         photo_media_id: UUID | None,
@@ -1515,14 +1515,17 @@ class AdminService:
         async with self._repository.transaction():
             staff = await self._repository.get_staff_for_tip_profile(staff_id, for_update=True)
             if staff is None or not staff.is_active or not staff.can_edit_tip_profile:
-                _forbidden("Tip profile editing is unavailable")
-            if position != (staff.position or ""):
+                _forbidden("Редактирование профиля чаевых отключено")
+            # Older clients echo the personnel field even on QR-only updates.
+            if position is not None and position.strip() != (staff.position or "").strip():
                 _conflict(
                     "tip_position_not_moderated",
-                    "Position cannot be changed through the moderated tip profile",
+                    "Должность можно изменить только в карточке сотрудника",
                 )
-            await self._require_media(photo_media_id)
-            await self._require_media(tip_qr_media_id)
+            for media_id, kind in ((photo_media_id, "staff_profile"), (tip_qr_media_id, "tip_qr")):
+                media = await self._require_media(media_id)
+                if media and (media.kind != kind or media.uploaded_by_user_id != actor.user_id):
+                    _forbidden("Загрузите своё изображение в соответствующее поле")
             record = await self._repository.get_tip_profile_for_staff(staff_id, for_update=True)
             if record is None:
                 profile = StaffTipProfile(

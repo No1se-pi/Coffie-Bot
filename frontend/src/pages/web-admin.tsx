@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { BusinessAnalytics } from "./business";
 import { Link } from "react-router-dom";
 import { coffeeApi } from "../api/client";
 import type { NamedMetric } from "../api/types";
@@ -59,7 +60,7 @@ export function AdminAnalyticsPage() {
     [resource.data],
   );
   return (
-    <Page title="Аналитика" eyebrow="Только агрегаты PostgreSQL">
+    <Page title="Аналитика" eyebrow="Покупки и гости">
       <Panel>
         <div className="section-heading">
           <h2>Период</h2>
@@ -76,104 +77,99 @@ export function AdminAnalyticsPage() {
           </div>
         </div>
       </Panel>
-      {resource.loading && <Loader />}
-      {resource.error && (
-        <ErrorState error={resource.error} onRetry={resource.reload} />
+      {coffeeApi.isDemo ? (
+        <Panel>
+          Для отчёта о покупках подключите сервер с данными программы.
+        </Panel>
+      ) : (
+        <BusinessAnalytics key={days} days={days} />
       )}
-      {resource.data && (
-        <>
-          <div className="metrics-grid metrics-grid--admin">
-            <Metric
-              value={resource.data.customers.active_customers}
-              label="активных клиентов"
-            />
-            <Metric
-              value={resource.data.customers.repeat_customers}
-              label="повторных клиентов"
-            />
-            <Metric
-              value={`+${resource.data.loyalty.accrued_points}`}
-              label="начислено баллов"
-              tone="accent"
-            />
-            <Metric
-              value={`−${resource.data.loyalty.redeemed_points}`}
-              label="списано баллов"
-            />
-            <Metric
-              value={resource.data.subscriptions.uses}
-              label="использований абонементов"
-            />
-            <Metric
-              value={resource.data.receipts.created}
-              label="ручных чеков"
-            />
-            <Metric
-              value={resource.data.delivery.completed}
-              label="доставок завершено"
-            />
-            <Metric
-              value={resource.data.receipts.suspicious}
-              label="подозрительных чеков"
-              tone="warning"
-            />
-          </div>
-          <Panel>
-            <h2>Заказы по дням</h2>
-            <div
-              className="daily-chart"
-              aria-label="Количество заказов по дням"
-            >
-              {resource.data.orders_by_day.map((item) => (
-                <div
-                  className="daily-chart__column"
-                  key={item.day}
-                  title={`${item.day}: ${item.orders}`}
-                >
-                  <span
-                    style={{
-                      height: `${Math.max(3, (item.orders / maximumOrders) * 100)}%`,
-                    }}
-                    aria-hidden="true"
-                  />
-                  <small>{item.day.slice(5)}</small>
-                </div>
-              ))}
+      <details>
+        <summary>
+          Другие показатели по всей сети за последние {days} дней
+        </summary>
+        {resource.loading && <Loader />}
+        {resource.error && (
+          <ErrorState error={resource.error} onRetry={resource.reload} />
+        )}
+        {resource.data && (
+          <>
+            <div className="metrics-grid metrics-grid--admin">
+              <Metric
+                value={resource.data.subscriptions.uses}
+                label="использований абонементов"
+              />
+              <Metric
+                value={resource.data.receipts.created}
+                label="ручных чеков"
+              />
+              <Metric
+                value={resource.data.delivery.completed}
+                label="доставок завершено"
+              />
+              <Metric
+                value={resource.data.receipts.suspicious}
+                label="подозрительных чеков"
+                tone="warning"
+              />
             </div>
-          </Panel>
-          <div className="analytics-grid">
             <Panel>
-              <h2>По заведениям</h2>
-              <BarList
-                items={resource.data.orders_by_venue}
-                valueLabel={(item) =>
-                  `${item.count} · ${formatMoney(item.amount_minor)}`
-                }
-              />
+              <h2>Заказы по дням</h2>
+              <div
+                className="daily-chart"
+                aria-label="Количество заказов по дням"
+              >
+                {resource.data.orders_by_day.map((item) => (
+                  <div
+                    className="daily-chart__column"
+                    key={item.day}
+                    title={`${item.day}: ${item.orders}`}
+                  >
+                    <span
+                      style={{
+                        height: `${Math.max(3, (item.orders / maximumOrders) * 100)}%`,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <small>{item.day.slice(5)}</small>
+                  </div>
+                ))}
+              </div>
             </Panel>
-            <Panel>
-              <h2>Популярные позиции</h2>
-              <BarList items={resource.data.popular_items} />
-            </Panel>
-            <Panel>
-              <h2>Использование акций</h2>
-              <BarList
-                items={resource.data.promotion_usage}
-                valueLabel={(item) =>
-                  `${item.count} · скидка ${formatMoney(item.amount_minor)}`
-                }
-              />
-            </Panel>
-            <Panel>
-              <h2>Активность сотрудников</h2>
-              <BarList
-                items={resource.data.employee_activity}
-                valueLabel={(item) => `${item.count} действий`}
-              />
-            </Panel>
-          </div>
-        </>
-      )}
+            <div className="analytics-grid">
+              <Panel>
+                <h2>По заведениям</h2>
+                <BarList
+                  items={resource.data.orders_by_venue}
+                  valueLabel={(item) =>
+                    `${item.count} · ${formatMoney(item.amount_minor)}`
+                  }
+                />
+              </Panel>
+              <Panel>
+                <h2>Позиции в незакрытых и завершённых заказах</h2>
+                <BarList items={resource.data.popular_items} />
+              </Panel>
+              <Panel>
+                <h2>Использование акций</h2>
+                <BarList
+                  items={resource.data.promotion_usage}
+                  valueLabel={(item) =>
+                    `${item.count} · скидка ${formatMoney(item.amount_minor)}`
+                  }
+                />
+              </Panel>
+              <Panel>
+                <h2>Активность сотрудников</h2>
+                <BarList
+                  items={resource.data.employee_activity}
+                  valueLabel={(item) => `${item.count} действий`}
+                />
+              </Panel>
+            </div>
+          </>
+        )}
+      </details>
     </Page>
   );
 }

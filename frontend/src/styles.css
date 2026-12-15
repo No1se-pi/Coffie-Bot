@@ -3553,3 +3553,59 @@ details p {
     transition-duration: 0.01ms !important;
   }
 }
+.business-card.metric {
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  min-width: 0;
+}
+.business-card.metric small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.35;
+}
+.business-details {
+  max-height: 80dvh;
+  width: min(92vw, 540px);
+  overflow-wrap: anywhere;
+  border-radius: 20px;
+  padding: 20px;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.business-details::backdrop {
+  background: #12100e88;
+}
+.business-trend {
+  max-height: 320px;
+  overflow: auto;
+}
+.business-trend > div {
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+.business-trend i {
+  display: block;
+  background: #cb8847;
+  height: 7px;
+  border-radius: 4px;
+}
+.business-trend i + i {
+  margin-top: 3px;
+  background: #489d96;
+}
+.business-filters summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 600;
+}
+.business-filters .filter-grid > * {
+  min-width: 0;
+}
+.business-filters select {
+  max-width: 100%;
+}

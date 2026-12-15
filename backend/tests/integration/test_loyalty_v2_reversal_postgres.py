@@ -650,6 +650,25 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
                 select(PointTransaction).where(PointTransaction.operation_id == op.id)
             )
             assert len(tx.all()) == int(approve)
+            page = await LoyaltyRepository(session).list_audit_events(
+                operation_id=op.id,
+                venue_id=venue_id,
+                search="POINTS.",
+                result="committed" if approve else "rejected",
+                actor_user_id=actor.user_id,
+                subject_user_id=user_id,
+                started_at=None,
+                ended_at=None,
+                event_type=None,
+                severity=None,
+                suspicious=None,
+                adjustments=None,
+                reversed_operations=None,
+                page=1,
+                page_size=1,
+            )
+            assert page.total == 1
+            assert page.items[0].object_id == op.id
             assert (
                 len(
                     (

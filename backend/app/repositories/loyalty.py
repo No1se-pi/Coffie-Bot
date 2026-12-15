@@ -41,6 +41,7 @@ from app.models.loyalty import (
     UserLoyaltyState,
     Visit,
 )
+from app.models.receipts import Receipt
 from app.models.staff import StaffTipProfile
 from app.repositories.loyalty_v2 import PointLedgerRepository
 
@@ -627,6 +628,10 @@ class LoyaltyRepository:
     async def list_audit_events(
         self,
         *,
+        operation_id: UUID | None = None,
+        venue_id: UUID | None = None,
+        result: str | None = None,
+        search: str | None = None,
         started_at: datetime | None,
         ended_at: datetime | None,
         actor_user_id: UUID | None,
@@ -640,6 +645,65 @@ class LoyaltyRepository:
         page_size: int,
     ) -> AuditEventPage:
         filters = []
+        meta = AuditEvent.event_metadata
+        if operation_id is not None:
+            # Only explicit foreign keys link a payment, compensation and receipt.
+            origin = (
+                select(LoyaltyOperation.reversal_of_id)
+                .where(LoyaltyOperation.id == operation_id)
+                .scalar_subquery()
+            )
+            related = select(LoyaltyOperation.id).where(
+                or_(
+                    LoyaltyOperation.id == operation_id,
+                    LoyaltyOperation.id == origin,
+                    LoyaltyOperation.reversal_of_id == operation_id,
+                )
+            )
+            filters.append(
+                or_(
+                    (AuditEvent.object_type == "loyalty_operation")
+                    & AuditEvent.object_id.in_(related),
+                    (AuditEvent.object_type == "receipt")
+                    & AuditEvent.object_id.in_(
+                        select(Receipt.id).where(Receipt.loyalty_operation_id.in_(related))
+                    ),
+                    meta["operation_id"].as_string() == str(operation_id),
+                )
+            )
+        if venue_id is not None:
+            filters.append(
+                or_(
+                    meta["venue_id"].as_string() == str(venue_id),
+                    (AuditEvent.object_type == "venue") & (AuditEvent.object_id == venue_id),
+                    (AuditEvent.object_type == "receipt")
+                    & AuditEvent.object_id.in_(
+                        select(Receipt.id).where(Receipt.venue_id == venue_id)
+                    ),
+                    (AuditEvent.object_type == "loyalty_operation")
+                    & AuditEvent.object_id.in_(
+                        select(LoyaltyOperation.id)
+                        .join(Location, Location.id == LoyaltyOperation.location_id)
+                        .where(Location.venue_id == venue_id)
+                    ),
+                )
+            )
+        if result:
+            filters.append(meta["status"].as_string() == result)
+        if search and search.strip():
+            # Do not search arbitrary private JSON fields.
+            filters.append(
+                or_(
+                    *(
+                        column.icontains(search.strip(), autoescape=True)
+                        for column in (
+                            AuditEvent.event_type,
+                            meta["title"].as_string(),
+                            meta["name"].as_string(),
+                        )
+                    )
+                )
+            )
         if started_at is not None:
             filters.append(AuditEvent.created_at >= started_at)
         if ended_at is not None:

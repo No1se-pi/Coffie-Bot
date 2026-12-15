@@ -23,7 +23,7 @@ from app.repositories.loyalty import (
     RewardPage,
     UserPage,
 )
-from app.services.audit_formatter import format_audit_event
+from app.services.audit_formatter import format_audit_event, public_audit_metadata
 from app.services.loyalty import (
     AccrualPreviewView,
     CardLookupView,
@@ -634,13 +634,14 @@ def audit_event_page_response(
                 subject_user_id=item.subject_user_id,
                 object_type=item.object_type,
                 object_id=item.object_id,
-                metadata=item.event_metadata,
+                metadata=public,
                 severity=item.severity,
                 suspicious=item.is_suspicious,
-                human_message=format_audit_event(item.event_type, item.event_metadata),
+                human_message=format_audit_event(item.event_type, public),
                 created_at=item.created_at,
             )
             for item in value.items
+            for public in [public_audit_metadata(item.event_metadata)]
         ],
         page=page,
         page_size=page_size,

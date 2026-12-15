@@ -195,6 +195,10 @@ class LoyaltyRepositoryPort(Protocol):
     async def list_audit_events(
         self,
         *,
+        operation_id: UUID | None = None,
+        venue_id: UUID | None = None,
+        result: str | None = None,
+        search: str | None = None,
         started_at: datetime | None,
         ended_at: datetime | None,
         actor_user_id: UUID | None,
@@ -2954,6 +2958,10 @@ class LoyaltyService:
         self,
         actor: Actor,
         *,
+        operation_id: UUID | None = None,
+        venue_id: UUID | None = None,
+        result: str | None = None,
+        search: str | None = None,
         started_at: datetime | None,
         ended_at: datetime | None,
         actor_user_id: UUID | None,
@@ -2974,6 +2982,10 @@ class LoyaltyService:
         if started_at is not None and ended_at is not None and started_at >= ended_at:
             _raise_validation("invalid_period", "Начало периода должно быть раньше конца")
         return await self._repository.list_audit_events(
+            operation_id=operation_id,
+            venue_id=venue_id,
+            result=result,
+            search=search,
             started_at=started_at,
             ended_at=ended_at,
             actor_user_id=actor_user_id,

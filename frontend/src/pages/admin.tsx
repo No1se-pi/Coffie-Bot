@@ -41,6 +41,15 @@ import {
 } from "../components/ui";
 
 const auditMetadataLabels: Record<string, string> = {
+  operation_id: "Операция",
+  reversal_of_id: "Исходная операция",
+  balance_before: "Баланс до",
+  balance_after: "Баланс после",
+  total_points: "Всего баллов",
+  recipient_count: "Получателей",
+  stamps: "Штампы",
+  streak: "Серия",
+  reward_name: "Награда",
   order_id: "Заказ",
   courier_staff_id: "Курьер",
   previous_courier_staff_id: "Предыдущий курьер",
@@ -62,6 +71,9 @@ const auditMetadataLabels: Record<string, string> = {
 };
 
 const auditValueLabels: Record<string, string> = {
+  pending: "Ожидает решения",
+  committed: "Проведено",
+  rejected: "Отклонено",
   new: "Новый",
   confirmed: "Подтверждён",
   preparing: "Готовится",
@@ -112,7 +124,10 @@ function auditDetailValue(key: string, value: unknown): string {
   return JSON.stringify(value) ?? "—";
 }
 
-export function AuditEventEntry({ event }: Readonly<{ event: AuditEvent }>) {
+export function AuditEventEntry({
+  event,
+  onTrace,
+}: Readonly<{ event: AuditEvent; onTrace?: (id: string) => void }>) {
   const metadata = Object.entries(event.metadata);
   return (
     <article
@@ -166,6 +181,17 @@ export function AuditEventEntry({ event }: Readonly<{ event: AuditEvent }>) {
               </div>
             ))}
           </dl>
+          {onTrace &&
+            event.object_type === "loyalty_operation" &&
+            event.object_id && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => onTrace(event.object_id!)}
+              >
+                Связанные события
+              </button>
+            )}
         </div>
       </details>
     </article>
@@ -2420,58 +2446,175 @@ export function AdminAdjustmentPage() {
 }
 
 export function AdminEventsPage() {
+  const [page, setPage] = useState(1);
+  const [filters, setFilters] = useState<
+    Parameters<typeof coffeeApi.getAdminEvents>[0]
+  >({});
   const [severity, setSeverity] = useState("");
   const [suspicious, setSuspicious] = useState(false);
   const resource = useResource(
     () =>
       coffeeApi.getAdminEvents({
+        ...filters,
+        page,
         severity: severity || undefined,
         suspicious: suspicious || undefined,
       }),
-    [severity, suspicious],
+    [severity, suspicious, filters, page],
   );
   return (
     <Page title="События" eyebrow="Неизменяемый аудит">
       <Panel>
-        <div className="filter-grid">
-          <Field label="Важность">
-            <select
-              value={severity}
-              onChange={(event) => setSeverity(event.target.value)}
-            >
-              <option value="">Все</option>
-              <option value="info">Информация</option>
-              <option value="warning">Предупреждения</option>
-              <option value="critical">Критические</option>
-            </select>
+        <form
+          className="form"
+          key={filters?.operation_id}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            const value = (key: string) =>
+              String(data.get(key) ?? "").trim() || undefined;
+            const date = (key: string) => {
+              const raw = value(key);
+              if (!raw) return undefined;
+              const d = new Date(raw + "T00:00:00");
+              if (key === "end") d.setDate(d.getDate() + 1);
+              return d.toISOString();
+            };
+            setPage(1);
+            setFilters({
+              search: value("search"),
+              type: value("type"),
+              actor: value("actor"),
+              user: value("user"),
+              operation_id: value("operation_id"),
+              venue_id: value("venue_id"),
+              result: value("result"),
+              started_at: date("start"),
+              ended_at: date("end"),
+            });
+          }}
+        >
+          <Field label="Поиск по названию или коду события">
+            <input name="search" maxLength={100} />
           </Field>
-          <label className="checkbox checkbox--standalone">
+          <details>
+            <summary>Период и дополнительные фильтры</summary>
+            <div className="filter-grid">
+              <Field label="С даты (местное время)">
+                <input type="date" name="start" />
+              </Field>
+              <Field label="По дату включительно">
+                <input type="date" name="end" />
+              </Field>
+              <Field label="Код события">
+                <input
+                  name="type"
+                  maxLength={100}
+                  placeholder="points.accrued"
+                />
+              </Field>
+              <Field label="Сохранённый статус">
+                <input name="result" maxLength={48} placeholder="committed" />
+              </Field>
+              {Object.entries({
+                actor: "ID пользователя-инициатора",
+                user: "ID гостя",
+                venue_id: "ID заведения",
+              }).map(([name, label]) => (
+                <Field key={name} label={label}>
+                  <input
+                    name={name}
+                    pattern="[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+                  />
+                </Field>
+              ))}
+            </div>
+          </details>
+          <Field label="ID операции">
             <input
-              type="checkbox"
-              checked={suspicious}
-              onChange={(event) => setSuspicious(event.target.checked)}
+              name="operation_id"
+              defaultValue={filters?.operation_id}
+              pattern="[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
             />
-            <span>Только подозрительные</span>
-          </label>
-        </div>
+          </Field>
+          <div className="filter-grid" onChange={() => setPage(1)}>
+            <Field label="Важность">
+              <select
+                value={severity}
+                onChange={(event) => setSeverity(event.target.value)}
+              >
+                <option value="">Все</option>
+                <option value="info">Информация</option>
+                <option value="warning">Предупреждения</option>
+                <option value="critical">Критические</option>
+              </select>
+            </Field>
+            <label className="checkbox checkbox--standalone">
+              <input
+                type="checkbox"
+                checked={suspicious}
+                onChange={(event) => setSuspicious(event.target.checked)}
+              />
+              <span>Только подозрительные</span>
+            </label>
+          </div>
+          <button className="button" type="submit">
+            Применить
+          </button>
+          <button
+            type="reset"
+            onClick={() => {
+              setFilters({});
+              setPage(1);
+              setSeverity("");
+              setSuspicious(false);
+            }}
+          >
+            Сбросить
+          </button>
+        </form>
       </Panel>
       {resource.loading && <Loader />}
       {resource.error && (
         <ErrorState error={resource.error} onRetry={resource.reload} />
       )}
-      {resource.data &&
-        (resource.data.items.length ? (
-          <div className="event-list event-list--cards">
-            {resource.data.items.map((event) => (
-              <AuditEventEntry key={event.id} event={event} />
-            ))}
-          </div>
-        ) : (
-          <EmptyState
-            title="Событий нет"
-            text="По выбранным фильтрам ничего не найдено."
-          />
-        ))}
+      {!resource.loading && !resource.error && resource.data && (
+        <>
+          <nav aria-label="Страницы журнала">
+            <button disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              Назад
+            </button>{" "}
+            Страница {page} · Всего {resource.data.total}{" "}
+            <button
+              disabled={page * resource.data.page_size >= resource.data.total}
+              onClick={() => setPage(page + 1)}
+            >
+              Далее
+            </button>
+          </nav>
+          {resource.data.items.length ? (
+            <div className="event-list event-list--cards">
+              {resource.data.items.map((event) => (
+                <AuditEventEntry
+                  key={event.id}
+                  event={event}
+                  onTrace={(id) => {
+                    setPage(1);
+                    setSeverity("");
+                    setSuspicious(false);
+                    setFilters({ operation_id: id });
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title="Событий нет"
+              text="По выбранным фильтрам ничего не найдено."
+            />
+          )}
+        </>
+      )}
     </Page>
   );
 }

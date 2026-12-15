@@ -1193,6 +1193,10 @@ export const coffeeApi = {
         idempotencyKey,
       },
     ),
+  businessReport: (filters: Record<string, string | number | undefined>) =>
+    request<import("../pages/business").BusinessReport>(
+      `/admin/analytics/business${queryString(filters)}`,
+    ),
   getAdminAnalytics: (days = 30): Promise<AdminAnalytics> =>
     isDemoMode
       ? demoApi.getAdminAnalytics(days)
@@ -1302,12 +1306,25 @@ export const coffeeApi = {
           body: jsonBody(payload),
         }),
   getAdminEvents: (
-    filters: { severity?: string; suspicious?: boolean } = {},
+    filters: {
+      severity?: string;
+      suspicious?: boolean;
+      page?: number;
+      started_at?: string;
+      ended_at?: string;
+      operation_id?: string;
+      venue_id?: string;
+      actor?: string;
+      user?: string;
+      result?: string;
+      type?: string;
+      search?: string;
+    } = {},
   ): Promise<ListResponse<AuditEvent>> =>
     isDemoMode
       ? demoApi.getAdminEvents(filters)
       : request<ListResponse<BackendAuditEvent>>(
-          `/admin/events${queryString({ ...filters, page: 1, page_size: 50 })}`,
+          `/admin/events${queryString({ page: 1, ...filters, page_size: 50 })}`,
         ).then((response) => ({
           ...response,
           items: response.items.map(normalizeAuditEvent),

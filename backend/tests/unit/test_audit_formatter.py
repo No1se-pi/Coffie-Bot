@@ -100,6 +100,23 @@ def test_specialized_audit_formatters(
     assert expected_fragment in format_audit_event(event_type, metadata)
 
 
+def test_audit_projection_excludes_private_data_and_nested_values() -> None:
+    from app.services.audit_formatter import public_audit_metadata
+
+    data = public_audit_metadata(
+        {
+            "request_hash": "private",
+            "phone": "private",
+            "token": "private",
+            "name": {"secret": "private"},
+            "changed_fields": ["role", {"password": "private"}],
+            "points": 0,
+            "label": "private",
+        }
+    )
+    assert data == {"points": 0, "changed_fields": ["role"]}
+
+
 def test_incomplete_status_metadata_has_readable_fallback() -> None:
     assert format_audit_event("order.status_changed", {}) == "Статус заказа изменён"
     assert format_audit_event("order.courier_status_changed", {}) == "Курьер изменил статус заказа"

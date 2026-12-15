@@ -29,6 +29,11 @@ _ROLE_LABELS = {
 _DEFAULT_REWARD_NAME = "Награда"
 
 _EVENT_LABELS = {
+    "points.accrual_rejected": "Заявка на начисление отклонена",
+    "points.bulk_bonus": "Выполнено массовое начисление",
+    "receipt.created": "Создан ручной чек",
+    "receipt.edited": "Изменён ручной чек",
+    "receipt.cancelled": "Ручной чек отменён",
     # This is a structured event name, not a credential stored in source.
     "auth.password_failed": "Неудачная попытка входа по паролю",  # NOSONAR
     "broadcast.cancelled": "Рассылка отменена",
@@ -277,6 +282,42 @@ _EVENT_FORMATTERS: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "order.courier_status_changed": _format_courier_status,
     "staff.role_changed": _format_staff_role,
 }
+
+
+def public_audit_metadata(metadata: Mapping[str, object]) -> dict[str, object]:
+    # Unknown fields, nested payloads and private identifiers stay on the server.
+    allowed = {
+        "operation_id",
+        "order_id",
+        "venue_id",
+        "from",
+        "to",
+        "role",
+        "previous_role",
+        "status",
+        "revoked_sessions",
+        "title",
+        "name",
+        "points",
+        "delta_points",
+        "purchase_amount_minor",
+        "stamps",
+        "streak",
+        "reward_name",
+        "balance_before",
+        "balance_after",
+        "total_points",
+        "recipient_count",
+        "reversal_of_id",
+    }
+    data = {k: v for k, v in metadata.items() if k in allowed and isinstance(v, (str, int, bool))}
+    fields = metadata.get("changed_fields")
+    output: dict[str, object] = dict(data)
+    if isinstance(fields, list):
+        output["changed_fields"] = [
+            field for field in fields if isinstance(field, str) and field.isidentifier()
+        ]
+    return output
 
 
 def format_audit_event(event_type: str, metadata: Mapping[str, Any]) -> str:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, NoReturn
 from uuid import UUID, uuid4
 
@@ -26,6 +26,7 @@ from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag
 from app.repositories.receipts import ReceiptRepository
 from app.security.rbac import Actor
 from app.services.loyalty import LoyaltyService
+from app.services.loyalty_calculations import business_day_bounds_utc
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +57,7 @@ class ReceiptEditCommand:
 @dataclass(frozen=True, slots=True)
 class ReceiptView:
     receipt: Receipt
+    staff_name: str
     customer_name: str
     venue_name: str
     revisions: tuple[ReceiptRevision, ...]
@@ -286,12 +288,41 @@ class ReceiptService:
                 await self._repository.flush()
             return await self._view(receipt, actor=actor)
 
-    async def list(self, actor: Actor, *, limit: int) -> list[ReceiptView]:
+    async def list(
+        self,
+        actor: Actor,
+        *,
+        limit: int,
+        offset: int = 0,
+        staff: str = "",
+        venue: str = "",
+        day: date | None = None,
+        state: str = "",
+    ) -> list[ReceiptView]:
         staff_id = _require_staff(actor, PermissionCode.RECEIPTS_READ)
+        started = ended = None
+        if day:
+            if day.year < 2 or day.year > 9998:
+                _validation("invalid_day", "Проверьте дату чека")
+            settings = await self._repository.business_settings()
+            started, ended = business_day_bounds_utc(
+                day,
+                timezone_name=settings.timezone,
+                boundary_minutes=settings.business_day_boundary_minutes,
+            )
         scope = None if actor.role in {Role.OWNER, Role.ADMIN} else staff_id
         return [
             await self._view(value, actor=actor)
-            for value in await self._repository.list_receipts(limit=limit, staff_id=scope)
+            for value in await self._repository.list_receipts(
+                limit=limit,
+                staff_id=scope,
+                offset=offset,
+                staff=staff.strip(),
+                venue=venue.strip(),
+                started=started,
+                ended=ended,
+                state=state,
+            )
         ]
 
     async def get(self, actor: Actor, receipt_id: UUID) -> ReceiptView:
@@ -375,6 +406,7 @@ class ReceiptService:
             raise RuntimeError("Receipt references missing customer or venue")
         return ReceiptView(
             receipt=receipt,
+            staff_name=await self._repository.staff_name(receipt.created_by_staff_id),
             customer_name=" ".join(
                 part for part in (customer.first_name, customer.last_name) if part
             ),

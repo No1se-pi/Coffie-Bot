@@ -127,7 +127,9 @@ class LoyaltyRepositoryPort(Protocol):
 
     async def review_by_key(self, key: str) -> AuditEvent | None: ...
 
-    async def pending_accruals(self) -> list[dict[str, object]]: ...
+    async def pending_accruals(
+        self, *, history: bool = False, offset: int = 0
+    ) -> list[dict[str, object]]: ...
 
     async def get_operation(
         self,
@@ -1991,9 +1993,23 @@ class LoyaltyService:
         if actor.role not in {Role.ADMIN, Role.OWNER} or not actor.staff_member_id:
             _raise_forbidden("Требуются права администратора")
 
-    async def pending_accruals(self, actor: Actor) -> list[dict[str, object]]:
+    async def pending_accruals(
+        self, actor: Actor, *, history: bool = False, offset: int = 0
+    ) -> list[dict[str, object]]:
         self._require_reviewer(actor)
-        return await self._repository.pending_accruals()
+        rows = await self._repository.pending_accruals(history=history, offset=offset)
+        for row in rows:
+            creator = row.pop("actor_user_id")
+            recipient = row.pop("user_id")
+            if actor.user_id in (creator, recipient):
+                row["blocked_reason"] = (
+                    "Вы создали эту заявку. Нужен другой администратор или владелец."
+                    if creator == actor.user_id
+                    else "Заявка на вашу карту. Нужен другой администратор или владелец."
+                )
+            if PermissionCode.RECEIPTS_READ not in actor.permissions:
+                row.pop("image_media_id", None)
+        return rows
 
     async def review_accrual(
         self,

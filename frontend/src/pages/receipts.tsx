@@ -186,17 +186,89 @@ export function ReceiptQuickForm({
 }
 
 export function ReceiptsPage() {
-  const resource = useResource(coffeeApi.getReceipts);
+  const [filters, setFilters] = useState({
+    staff: "",
+    venue: "",
+    day: "",
+    state: "",
+  });
+  const [offset, setOffset] = useState(0);
+  const resource = useResource(
+    () =>
+      coffeeApi.getReceipts(
+        Object.fromEntries(
+          Object.entries({ ...filters, offset: String(offset) }).filter(
+            ([, v]) => v,
+          ),
+        ),
+      ),
+    [filters, offset],
+  );
   return (
     <Page title="Ручные чеки" eyebrow="История и сигналы проверки">
+      <Panel>
+        <form
+          className="card-list"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            setOffset(0);
+            setFilters({
+              staff: String(data.get("staff")),
+              venue: String(data.get("venue")),
+              day: String(data.get("day")),
+              state: String(data.get("state")),
+            });
+          }}
+          onReset={() => {
+            setOffset(0);
+            setFilters({ staff: "", venue: "", day: "", state: "" });
+          }}
+        >
+          <label>
+            Сотрудник
+            <input
+              name="staff"
+              maxLength={150}
+              placeholder="Имя или часть имени"
+            />
+          </label>
+          <label>
+            Заведение
+            <input name="venue" maxLength={150} placeholder="Название" />
+          </label>
+          <label>
+            Рабочий день
+            <input type="date" name="day" />
+          </label>
+          <label>
+            Статус чека
+            <select name="state">
+              <option value="">Все</option>
+              <option value="active">Активен</option>
+              <option value="draft">Черновик</option>
+              <option value="cancelled">Отменён</option>
+            </select>
+          </label>
+          <div className="action-row">
+            <Button type="submit">Применить</Button>
+            <Button type="reset">Сбросить</Button>
+          </div>
+        </form>
+      </Panel>
+      {offset > 0 && (
+        <Button onClick={() => setOffset(offset - 25)}>Предыдущие чеки</Button>
+      )}
       {resource.loading && <Loader />}
       {resource.error && (
         <ErrorState error={resource.error} onRetry={resource.reload} />
       )}
-      {resource.data &&
+      {!resource.loading &&
+        !resource.error &&
+        resource.data &&
         (resource.data.items.length ? (
           <div className="card-list">
-            {resource.data.items.map((receipt) => (
+            {resource.data.items.slice(0, 25).map((receipt) => (
               <Panel key={receipt.id} className="order-card">
                 <div className="row-between">
                   <strong>{receipt.customer_name}</strong>
@@ -213,7 +285,9 @@ export function ReceiptsPage() {
                 <p>
                   {receipt.venue_name} · {formatMoney(receipt.amount_minor)}
                 </p>
-                <small>{formatDateTime(receipt.created_at)}</small>
+                <small>
+                  {receipt.staff_name} · {formatDateTime(receipt.created_at)}
+                </small>
                 {receipt.risk_flags.length > 0 && (
                   <Badge tone="warning">
                     Сигналов: {receipt.risk_flags.length}
@@ -231,9 +305,14 @@ export function ReceiptsPage() {
         ) : (
           <EmptyState
             title="Чеков пока нет"
-            text="Первый ручной чек появится после сохранения."
+            text="Проверьте фильтры или выберите другой день."
           />
         ))}
+      {!resource.loading &&
+        !resource.error &&
+        (resource.data?.items.length ?? 0) > 25 && (
+          <Button onClick={() => setOffset(offset + 25)}>Следующие чеки</Button>
+        )}
     </Page>
   );
 }

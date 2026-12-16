@@ -644,6 +644,20 @@ function normalizeAuditEvent(event: BackendAuditEvent): AuditEvent {
   };
 }
 
+interface ReviewItem {
+  id: string;
+  occurred_at: string;
+  customer: string;
+  staff: string | null;
+  location: string | null;
+  venue: string | null;
+  purchase_amount_minor: number;
+  points_delta: number;
+  image_media_id?: string | null;
+  blocked_reason?: string;
+  reviewed_at?: string;
+  status?: string;
+}
 export const coffeeApi = {
   isDemo: isDemoMode,
   bootstrapAuth,
@@ -853,8 +867,12 @@ export const coffeeApi = {
       body: jsonBody(payload),
       idempotencyKey,
     }),
-  getReceipts: (): Promise<{ items: Receipt[] }> =>
-    request("/staff/receipts?limit=100"),
+  getReceipts: (
+    filters: Record<string, string> = {},
+  ): Promise<{ items: Receipt[] }> =>
+    request(
+      "/staff/receipts?" + new URLSearchParams({ limit: "26", ...filters }),
+    ),
   getReceipt: (id: string): Promise<Receipt> =>
     request(`/staff/receipts/${encodeURIComponent(id)}`),
   editReceipt: (
@@ -1171,20 +1189,11 @@ export const coffeeApi = {
   },
   getAdminOverview,
   pendingAccruals: async () =>
+    isDemoMode ? [] : request<ReviewItem[]>("/admin/users/accruals/pending"),
+  accrualHistory: async (offset: number) =>
     isDemoMode
       ? []
-      : request<
-          Array<{
-            id: string;
-            occurred_at: string;
-            customer: string;
-            staff: string | null;
-            location: string | null;
-            venue: string | null;
-            purchase_amount_minor: number;
-            points_delta: number;
-          }>
-        >("/admin/users/accruals/pending"),
+      : request<ReviewItem[]>("/admin/users/accruals/history?offset=" + offset),
   reviewAccrual: (id: string, approve: boolean, idempotencyKey: string) =>
     request<BackendOperation>(
       `/admin/users/accruals/${encodeURIComponent(id)}/review?approve=${approve}`,

@@ -202,10 +202,115 @@ function errorMessage(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
 }
 
+function ReviewPhoto({ id }: { id: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [zoom, setZoom] = useState(false);
+  const [url, setUrl] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    let src = "";
+    coffeeApi
+      .getReceiptPhoto(id)
+      .then((blob) => {
+        if (active) {
+          src = URL.createObjectURL(blob);
+          setUrl(src);
+        }
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [id, retry]);
+  if (failed)
+    return (
+      <Button
+        onClick={() => {
+          setFailed(false);
+          setUrl("");
+          setRetry((v) => v + 1);
+        }}
+      >
+        Не удалось загрузить чек. Повторить
+      </Button>
+    );
+  if (!url) return <p>Загружаем чек…</p>;
+  return (
+    <>
+      <button
+        type="button"
+        style={{
+          background: "transparent",
+          border: 0,
+          color: "inherit",
+          width: "100%",
+        }}
+        onClick={() => dialog.current?.showModal()}
+      >
+        <img
+          src={url}
+          alt="Чек покупки"
+          onError={() => setFailed(true)}
+          style={{
+            display: "block",
+            width: "100%",
+            height: 150,
+            objectFit: "contain",
+          }}
+        />
+        Увеличить чек
+      </button>
+      <dialog
+        ref={dialog}
+        style={{
+          width: "94vw",
+          maxWidth: 900,
+          padding: 12,
+          border: 0,
+          borderRadius: 16,
+        }}
+      >
+        <div className="action-row">
+          <Button onClick={() => setZoom(!zoom)}>
+            {zoom ? "По ширине" : "Увеличить ×2"}
+          </Button>
+          <Button onClick={() => dialog.current?.close()}>Закрыть</Button>
+        </div>
+        <div style={{ overflow: "auto", maxHeight: "70dvh" }}>
+          <img
+            src={url}
+            alt="Полный чек"
+            style={{ maxWidth: "none", width: zoom ? "200%" : "100%" }}
+          />
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 export function AccrualReviews({
   onDecision,
 }: { onDecision?: () => void } = {}) {
   const queue = useResource(coffeeApi.pendingAccruals);
+  const [offset, setOffset] = useState(0);
+  const [version, refresh] = useState(0);
+  const history = useResource(
+    () => coffeeApi.accrualHistory(offset),
+    [offset, version],
+  );
+  const [finished, finish] = useState<string[]>([]);
+  const pending = queue.data?.filter((item) => !finished.includes(item.id));
+  const sync = () => {
+    setOffset(0);
+    refresh((v) => v + 1);
+    void queue.reload();
+    onDecision?.();
+  };
   useEffect(() => {
     const anchor = window.location.hash.slice(1);
     if (queue.data && anchor.startsWith("review-"))
@@ -231,34 +336,34 @@ export function AccrualReviews({
         decision.approve ? "Начисление подтверждено" : "Заявка отклонена",
       );
       setDecision(null);
-      await queue.reload();
-      onDecision?.();
+      finish((ids) => [...ids, decision.id]);
+      sync();
     } catch (reason) {
       setMessage(
-        errorMessage(
-          reason,
-          "Не удалось проверить результат. Обновите список.",
-        ),
+        reason instanceof Error && /[а-яё]/i.test(reason.message)
+          ? reason.message
+          : "Не удалось проверить результат. Сверьте историю решений перед повтором.",
       );
+      sync();
     } finally {
       setBusy(false);
     }
   };
   return (
     <Panel>
-      <h2 id="approvals">Начисления на согласовании {queue.data?.length}</h2>
+      <h2 id="approvals">Начисления на согласовании {pending?.length}</h2>
       <Button
         disabled={busy || queue.loading}
         onClick={() => {
           setDecision(null);
-          void queue.reload();
+          sync();
         }}
       >
         Обновить список
       </Button>
       {queue.error && <ErrorState error={queue.error} onRetry={queue.reload} />}
       {message && <p role="status">{message}</p>}
-      {queue.data?.map((item) => (
+      {pending?.map((item) => (
         <article key={item.id} id={`review-${item.id}`}>
           <h3>
             {item.customer} · {item.points_delta} баллов
@@ -271,7 +376,14 @@ export function AccrualReviews({
             {item.venue} · {item.location} ·{" "}
             {item.staff || "Сотрудник без имени"}
           </p>
-          {decision?.id === item.id ? (
+          {item.image_media_id ? (
+            <ReviewPhoto key={item.image_media_id} id={item.image_media_id} />
+          ) : (
+            <p>Чек не прикреплён</p>
+          )}
+          {item.blocked_reason ? (
+            <p role="note">{item.blocked_reason}</p>
+          ) : decision?.id === item.id ? (
             <>
               <p>
                 {decision.approve
@@ -309,6 +421,41 @@ export function AccrualReviews({
           )}
         </article>
       ))}
+      <details>
+        <summary>История решений</summary>
+        {history.error && (
+          <Button onClick={() => void history.reload()}>
+            Не удалось загрузить историю. Повторить
+          </Button>
+        )}
+        {history.loading ? (
+          <Loader />
+        ) : (
+          !history.error &&
+          history.data?.map((item) => (
+            <article key={item.id}>
+              <strong>
+                {item.status === "rejected" ? "Отклонено" : "Подтверждено"} ·{" "}
+                {item.points_delta} баллов
+              </strong>
+              <p>
+                {item.customer} · {formatMoney(item.purchase_amount_minor)} ·{" "}
+                {item.staff} · {item.venue}
+              </p>
+              <small>
+                {formatDateTime(item.reviewed_at ?? item.occurred_at)}
+              </small>
+            </article>
+          ))
+        )}
+        {offset > 0 && (
+          <Button onClick={() => setOffset(offset - 25)}>Назад</Button>
+        )}
+        {history.data?.length === 25 && (
+          <Button onClick={() => setOffset(offset + 25)}>Далее</Button>
+        )}
+        {!history.loading && history.data?.length === 0 && <p>Решений нет</p>}
+      </details>
     </Panel>
   );
 }
@@ -400,7 +547,15 @@ export function AdminOverviewPage() {
       {resource.data && (
         <>
           {!coffeeApi.isDemo && <Attention revision={revision} />}
-          <AccrualReviews onDecision={() => update((v) => v + 1)} />
+          <Link className="button button--secondary" to="/staff/receipts">
+            Журнал ручных чеков
+          </Link>
+          <AccrualReviews
+            onDecision={() => {
+              update((v) => v + 1);
+              void resource.reload();
+            }}
+          />
           <div className="metrics-grid metrics-grid--admin">
             <Metric
               value={resource.data.orders_today}

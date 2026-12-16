@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -105,6 +106,7 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(
                 id=staff_id,
                 user_id=staff_user_id,
                 role=Role.STAFF,
+                display_name="Test barista",
                 is_active=True,
             )
         )
@@ -183,6 +185,18 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(
             await service.get(other_staff, receipt_id)
         assert forbidden.value.status_code == 404
         assert await service.list(other_staff, limit=10) == []
+        owner = replace(other_staff, role=Role.OWNER)
+        matches = await service.list(
+            owner,
+            limit=20,
+            staff="barista",
+            venue="Receipt venue",
+            state="draft" if is_draft else "active",
+        )
+        assert receipt_id in {row.receipt.id for row in matches}
+        assert not await service.list(owner, limit=20, staff="nonexistent employee")
+        assert not await service.list(owner, limit=20, venue="nonexistent cafe")
+        assert not await service.list(owner, limit=20, staff="Test barista", state="cancelled")
 
     if mode == "documentary":
         image_path = tmp_path / "receipt" / f"{media_id}.jpg"

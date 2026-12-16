@@ -73,6 +73,13 @@ async def pending_accruals(session: DatabaseSession, actor: ManageActor) -> list
     return await _service(session).pending_accruals(actor)
 
 
+@router.get("/accruals/history")
+async def accrual_history(
+    session: DatabaseSession, actor: ManageActor, offset: int = Query(0, ge=0)
+) -> list[dict[str, object]]:
+    return await _service(session).pending_accruals(actor, history=True, offset=offset)
+
+
 @router.post("/accruals/{operation_id}/review", response_model=OperationResponse)
 async def review_accrual(
     operation_id: UUID,

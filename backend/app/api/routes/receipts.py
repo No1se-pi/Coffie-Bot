@@ -1,6 +1,7 @@
 """Staff receipt create/edit/history endpoints."""
 
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, status
@@ -67,8 +68,15 @@ async def list_receipts(
     actor: ReceiptReader,
     session: DatabaseSession,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    staff: Annotated[str, Query(max_length=150)] = "",
+    venue: Annotated[str, Query(max_length=150)] = "",
+    day: date | None = None,
+    state: Literal["", "draft", "active", "cancelled"] = "",
 ) -> ReceiptListResponse:
-    values = await _service(session).list(actor, limit=limit)
+    values = await _service(session).list(
+        actor, limit=limit, offset=offset, staff=staff, venue=venue, day=day, state=state
+    )
     return ReceiptListResponse(items=[receipt_response(value) for value in values])
 
 

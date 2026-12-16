@@ -656,6 +656,7 @@ export interface CourierOption {
 }
 
 export interface Receipt {
+  staff_name?: string;
   loyalty_operation_id?: string | null;
   is_draft?: boolean;
   draft_accrual_available?: boolean;

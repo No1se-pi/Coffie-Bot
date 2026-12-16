@@ -131,7 +131,15 @@ export function ErrorState({
         !
       </span>
       <h2>Что-то пошло не так</h2>
-      <p>{error.message}</p>
+      <p>
+        {/[а-яё]/i.test(error.message)
+          ? error.message
+          : error instanceof ApiError && error.status === 403
+            ? "Недостаточно прав для этого действия."
+            : error instanceof ApiError && error.status === 401
+              ? "Сеанс завершён. Войдите снова."
+              : "Не удалось выполнить запрос. Попробуйте ещё раз."}
+      </p>
       {requestId && <p className="muted">Код обращения: {requestId}</p>}
       {onRetry && (
         <Button variant="secondary" onClick={onRetry}>

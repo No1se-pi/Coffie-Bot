@@ -58,6 +58,7 @@ class ReceiptRiskFlagResponse(ApiSchema):
 class ReceiptResponse(ApiSchema):
     id: UUID
     user_id: UUID
+    staff_name: str
     customer_name: str
     venue_id: UUID
     venue_name: str
@@ -89,6 +90,7 @@ def receipt_response(value: ReceiptView) -> ReceiptResponse:
     return ReceiptResponse(
         id=item.id,
         user_id=item.user_id,
+        staff_name=value.staff_name,
         customer_name=value.customer_name,
         venue_id=item.venue_id,
         venue_name=value.venue_name,

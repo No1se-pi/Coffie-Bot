@@ -614,7 +614,11 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
         key = str(uuid4())
         async with sessions() as interrupted:
             service = LoyaltyService(LoyaltyRepository(interrupted))
-            await service.pending_accruals(actor)
+            pending = await service.pending_accruals(actor)
+            row = next(item for item in pending if item["id"] == op.id)
+            assert row.get("image_media_id") is None
+            assert "actor_user_id" not in row
+            assert "user_id" not in row
 
             async def fail_commit() -> None:
                 await interrupted.flush()
@@ -643,6 +647,12 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
             await decide(not approve)
         assert error.value.status_code == 409
         async with sessions() as session:
+            reviews = LoyaltyService(LoyaltyRepository(session))
+            assert all(item["id"] != op.id for item in await reviews.pending_accruals(actor))
+            history = await reviews.pending_accruals(actor, history=True)
+            assert [item["status"] for item in history if item["id"] == op.id] == [
+                OperationStatus.COMMITTED if approve else OperationStatus.REJECTED
+            ]
             wallet = await session.get(LoyaltyWallet, wallet_id)
             assert wallet is not None
             assert wallet.balance_points == (37 if approve else 0)

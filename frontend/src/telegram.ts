@@ -42,20 +42,29 @@ export function scanQrWithTelegram(onResult: (value: string) => void): boolean {
   const webApp = window.Telegram?.WebApp;
   if (!webApp?.showScanQrPopup) return false;
 
-  webApp.showScanQrPopup(
-    { text: "Наведите камеру на QR-код карты" },
-    (value) => {
-      if (!value) return false;
-      onResult(value);
-      webApp.closeScanQrPopup?.();
-      return true;
-    },
-  );
+  // In a browser the SDK can expose methods that throw WebAppMethodUnsupported.
+  try {
+    webApp.showScanQrPopup(
+      { text: "Наведите камеру на QR-код карты" },
+      (value) => {
+        if (!value) return false;
+        onResult(value);
+        closeTelegramScanner();
+        return true;
+      },
+    );
+  } catch {
+    return false;
+  }
   return true;
 }
 
 export function closeTelegramScanner(): void {
-  window.Telegram?.WebApp?.closeScanQrPopup?.();
+  try {
+    window.Telegram?.WebApp?.closeScanQrPopup?.();
+  } catch {
+    /* No native scanner in this client. */
+  }
 }
 
 export type TelegramContactRequestResult = "sent" | "cancelled" | "unsupported";

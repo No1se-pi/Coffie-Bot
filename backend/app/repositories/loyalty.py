@@ -27,6 +27,7 @@ from app.models.enums import (
     IdentityProvider,
     LoyaltyOperationType,
     OperationStatus,
+    ReceiptStatus,
     RewardStatus,
     Role,
     TipProfileStatus,
@@ -314,10 +315,16 @@ class LoyaltyRepository:
             )
         )
 
-    async def pending_accruals(self) -> list[dict[str, object]]:
-        rows = await self._session.execute(
+    async def pending_accruals(
+        self, *, history: bool = False, offset: int = 0
+    ) -> list[dict[str, object]]:
+        statement = (
             select(
                 LoyaltyOperation.id,
+                LoyaltyOperation.status,
+                LoyaltyOperation.actor_user_id,
+                LoyaltyOperation.user_id,
+                Receipt.image_media_id,
                 LoyaltyOperation.occurred_at,
                 LoyaltyOperation.purchase_amount_minor,
                 LoyaltyOperation.points_delta,
@@ -331,12 +338,34 @@ class LoyaltyRepository:
             .outerjoin(StaffMember, StaffMember.id == LoyaltyOperation.actor_staff_id)
             .outerjoin(Location, Location.id == LoyaltyOperation.location_id)
             .outerjoin(Venue, Venue.id == Location.venue_id)
-            .where(
-                LoyaltyOperation.status == OperationStatus.PENDING,
-                LoyaltyOperation.operation_type == LoyaltyOperationType.PURCHASE_ACCRUAL,
+            .outerjoin(
+                Receipt,
+                (Receipt.loyalty_operation_id == LoyaltyOperation.id)
+                & (Receipt.status == ReceiptStatus.ACTIVE)
+                & (Receipt.user_id == LoyaltyOperation.user_id)
+                & (Receipt.venue_id == Venue.id),
             )
-            .order_by(LoyaltyOperation.occurred_at, LoyaltyOperation.id)
+            .where(LoyaltyOperation.operation_type == LoyaltyOperationType.PURCHASE_ACCRUAL)
         )
+        if history:
+            # Decision time, not the original purchase date, determines history order.
+            statement = (
+                statement.join(
+                    AuditEvent,
+                    (AuditEvent.object_id == LoyaltyOperation.id)
+                    & (AuditEvent.object_type == "loyalty_operation")
+                    & AuditEvent.idempotency_key.startswith("accrual-review:"),
+                )
+                .add_columns(AuditEvent.created_at.label("reviewed_at"))
+                .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+                .offset(offset)
+                .limit(25)
+            )
+        else:
+            statement = statement.where(
+                LoyaltyOperation.status == OperationStatus.PENDING
+            ).order_by(LoyaltyOperation.occurred_at, LoyaltyOperation.id)
+        rows = await self._session.execute(statement)
         return [dict(row) for row in rows.mappings()]
 
     async def get_operation(

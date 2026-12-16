@@ -12,9 +12,11 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.access import User
+from app.models.access import StaffMember, User
 from app.models.audit import AuditEvent
 from app.models.content import Location, Venue
+from app.models.enums import ReceiptStatus
+from app.models.loyalty import LoyaltySettings
 from app.models.media import MediaFile
 from app.models.receipts import Receipt, ReceiptRevision, ReceiptRiskFlag, ReceiptRiskSettings
 
@@ -117,13 +119,57 @@ class ReceiptRepository:
             )
         )
 
-    async def list_receipts(self, *, limit: int, staff_id: UUID | None = None) -> list[Receipt]:
+    async def staff_name(self, staff_id: UUID) -> str:
+        return (
+            await self._session.scalar(
+                select(StaffMember.display_name).where(StaffMember.id == staff_id)
+            )
+            or "Сотрудник без имени"
+        )
+
+    async def business_settings(self) -> LoyaltySettings:
+        return (
+            await self._session.scalars(
+                select(LoyaltySettings).where(LoyaltySettings.singleton_key == "default")
+            )
+        ).one()
+
+    async def list_receipts(
+        self,
+        *,
+        limit: int,
+        staff_id: UUID | None = None,
+        offset: int = 0,
+        staff: str = "",
+        venue: str = "",
+        started: datetime | None = None,
+        ended: datetime | None = None,
+        state: str = "",
+    ) -> list[Receipt]:
         statement = (
             select(Receipt).order_by(Receipt.created_at.desc(), Receipt.id.desc()).limit(limit)
         )
         if staff_id is not None:
             statement = statement.where(Receipt.created_by_staff_id == staff_id)
-        return list(await self._session.scalars(statement))
+        if staff:
+            statement = statement.join(
+                StaffMember, StaffMember.id == Receipt.created_by_staff_id
+            ).where(StaffMember.display_name.icontains(staff, autoescape=True))
+        if venue:
+            statement = statement.join(Venue, Venue.id == Receipt.venue_id).where(
+                Venue.name.icontains(venue, autoescape=True)
+            )
+        if started:
+            statement = statement.where(Receipt.created_at >= started)
+        if ended:
+            statement = statement.where(Receipt.created_at < ended)
+        if state == "cancelled":
+            statement = statement.where(Receipt.status == ReceiptStatus.CANCELLED)
+        elif state:
+            statement = statement.where(
+                Receipt.status == ReceiptStatus.ACTIVE, Receipt.is_draft.is_(state == "draft")
+            )
+        return list(await self._session.scalars(statement.offset(offset)))
 
     async def get_user(self, user_id: UUID) -> User | None:
         return cast(User | None, await self._session.scalar(select(User).where(User.id == user_id)))

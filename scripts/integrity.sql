@@ -31,6 +31,9 @@ SELECT json_build_object(
  'pending_reviews',(SELECT count(*) FROM loyalty_operations WHERE status='pending' AND operation_type='purchase_accrual'),
  'other_pending',(SELECT count(*) FROM loyalty_operations WHERE status='pending' AND operation_type<>'purchase_accrual'),
  'failed_24h',(SELECT count(*) FROM notification_outbox WHERE status='failed' AND created_at>=now()-interval '24 hours'),
+ 'queue_depth',(SELECT count(*) FROM notification_outbox WHERE status IN ('pending','processing')),
+ 'oldest_task_seconds',(SELECT greatest(0,extract(epoch FROM now()-min(created_at)))::bigint
+  FROM notification_outbox WHERE status IN ('pending','processing')),
  'queue_lag_seconds',(SELECT coalesce(max(extract(epoch FROM now()-coalesce(lease_until,next_attempt_at,created_at))),0)::bigint
   FROM notification_outbox WHERE status IN ('pending','processing') AND coalesce(lease_until,next_attempt_at,created_at)<now())
 );

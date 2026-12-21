@@ -15,7 +15,7 @@ CHECKS = ("balances", "lots", "duplicate_entries", "duplicate_reversals",
           "duplicate_months", "staff_balances", "passes")
 FIELDS = ("timestamp", "level", "logger", "request_id", "correlation_id", "operation_id",
           "diagnostic_code","build","stage","flow","app_version","platform","width","elapsed",
-          "event", "duration_ms", "outcome", "error_code", "status")
+          "event", "service", "attempts", "duration_ms", "outcome", "error_code", "status")
 
 
 def run(*args, data=None):
@@ -31,6 +31,7 @@ def log_stats(lines, search):
     hits = []
     durations = []
     replays = conflicts = 0
+    auth_errors = access_errors = upload_errors = merge_errors = 0
     for line in lines:
         try:
             row = json.loads(line[line.index("{"):])
@@ -38,11 +39,19 @@ def log_stats(lines, search):
             continue
         if not isinstance(row, dict):
             continue
-        if row.get("event")=="client_observation" and row.get("stage") in ("exception","react","chunk","network","failed"):
+        if row.get("event")=="client_observation" and row.get("stage") in ("exception","react","chunk","network","failed","stale","timeout","rejected","camera"):
             frontend_errors+=1
         if row.get("event") == "http_request":
             client_errors+=int(str(row.get("status","")).startswith("4"))
-            conflicts += int(str(row.get("error_code", "")).startswith("idempotency"))
+            # Count failures by route family, never use customer IDs as metric labels.
+            route = str(row.get("route", ""))
+            status = str(row.get("status", ""))
+            if status.startswith(("4", "5")):
+                auth_errors += int(status == "401" or "/auth/" in route)
+                access_errors += int(status == "403")
+                upload_errors += int(route.endswith("/media"))
+                merge_errors += int("/customer-merge/" in route)
+                conflicts += int(status == "409" and "idempotency" in str(row.get("error_code", "")))
             errors += int(str(row.get("status", "")).startswith("5"))
             if isinstance(row.get("duration_ms"), (float, int)):
                 durations.append(row["duration_ms"])
@@ -55,7 +64,9 @@ def log_stats(lines, search):
     durations.sort()
     percentiles={"p%d_ms"%p:durations[(len(durations)*p-1)//100] if durations else None for p in (50,95,99)}
     return {**percentiles,"http_4xx":client_errors,"frontend_errors":frontend_errors,"http_5xx": errors, "requests": len(durations), "replays": replays,
-            "idempotency_conflicts": conflicts,
+            "idempotency_conflicts": conflicts, "auth_errors": auth_errors,
+            "permission_denials": access_errors, "media_endpoint_errors": upload_errors,
+            "merge_endpoint_errors": merge_errors,
             "max_ms": max(durations, default=None), "matches": hits[-50:]}
 
 

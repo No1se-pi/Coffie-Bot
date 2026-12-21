@@ -8,18 +8,22 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from app.core.errors import AppError
 from app.models.access import Session, StaffMember, User
 from app.models.audit import AuditEvent
 from app.models.cards import UserCard
 from app.models.content import Location, Venue
 from app.models.customers import CustomerIdentity, CustomerMerge
+from app.models.engagement import CustomerPass, PassPurchase, PassTemplate
 from app.models.enums import (
     CardStatus,
     FeedbackCategory,
     FeedbackStatus,
+    FulfillmentMode,
     IdentityProvider,
     LoyaltyOperationType,
     OperationStatus,
+    PaymentMethod,
     PermissionCode,
     PointAllocationType,
     PointLotSourceType,
@@ -44,6 +48,7 @@ from app.models.loyalty_v2 import (
     PointAllocation,
     PointLot,
 )
+from app.models.orders import CustomerOrder
 from app.models.staff import FeedbackItem
 from app.repositories.customer_merges import CustomerMergeRepository
 from app.repositories.identity import IdentityRepository
@@ -100,7 +105,10 @@ def _card(user_id: UUID, marker: str) -> UserCard:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("left", "right"), [(25, 10), (500, 0), (500, 200), (0, 0), (37, 200)])
-async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, right: int) -> None:
+@pytest.mark.parametrize("collision", [False, True])
+async def test_verified_phone_owner_can_merge_phone_only_profile(
+    left: int, right: int, collision: bool
+) -> None:
     """The customer path stores a nullable staff actor and keeps history visible."""
 
     engine = create_async_engine(_database_url())
@@ -256,7 +264,95 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
             occurred_at=NOW,
         )
         session.add(pending)
+        template = PassTemplate(
+            id=uuid4(),
+            name="Lab",
+            description="Test",
+            total_uses=3,
+            validity_days=30,
+            created_by_staff_id=verifier_staff.id,
+        )
+        session.add(template)
         await session.flush()
+        issued = CustomerPass(
+            id=uuid4(),
+            template_id=template.id,
+            user_id=source.id,
+            name_snapshot="Lab",
+            description_snapshot="Test",
+            total_uses=3,
+            remaining_uses=3,
+            issued_at=NOW,
+            expires_at=NOW + timedelta(days=30),
+            issued_by_staff_id=verifier_staff.id,
+            qr_payload=uuid4().hex,
+            idempotency_key=marker,
+            request_hash="a" * 64,
+        )
+        session.add(issued)
+        await session.flush()
+        purchase = PassPurchase(
+            id=uuid4(),
+            template_id=template.id,
+            user_id=source.id,
+            name_snapshot="Lab",
+            price_minor=12345,
+            payment_method=PaymentMethod.CASH,
+            status="paid",
+            idempotency_key=marker,
+            request_hash="b" * 64,
+            customer_pass_id=issued.id,
+            confirmed_by_staff_id=verifier_staff.id,
+            paid_at=NOW,
+        )
+
+        def new_order(owner: UUID) -> CustomerOrder:
+            return CustomerOrder(
+                id=uuid4(),
+                user_id=owner,
+                fulfillment_mode=FulfillmentMode.PICKUP,
+                idempotency_key=marker,
+                request_hash="c" * 64,
+                contact_phone=phone,
+                payment_method=PaymentMethod.CASH,
+                subtotal_minor=12000,
+                promotion_discount_minor=0,
+                points_discount_minor=0,
+                delivery_fee_minor=0,
+                total_minor=12000,
+            )
+
+        order = new_order(source.id)
+        session.add_all([purchase, order])
+        if collision:
+            session.add(new_order(canonical.id))
+        await session.commit()
+        if collision:
+            sid, cid = source.id, canonical.id
+            with pytest.raises(AppError) as err:
+                await CustomerMergeService(
+                    CustomerMergeRepository(session)
+                ).merge_verified_phone_profile(
+                    telegram_user_id=cid,
+                    telegram_id=telegram_id,
+                    phone_profile_user_id=sid,
+                    phone_subject=phone,
+                    now=NOW + timedelta(minutes=1),
+                )
+            assert err.value.code == "merge_key_collision"
+            assert (
+                await session.scalar(
+                    select(func.count(CustomerMerge.id)).where(CustomerMerge.source_user_id == sid)
+                )
+                == 0
+            )
+            assert (
+                await session.scalar(
+                    select(UserLoyaltyState.points_balance).where(UserLoyaltyState.user_id == sid)
+                )
+                == left
+            )
+            return
         expired = 0
         if left == 37:
             # The expiry worker already debited this lot before the owner verified the phone.
@@ -276,6 +372,14 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
             now=NOW + timedelta(days=9 if expired else 0, minutes=1),
         )
 
+        await session.refresh(order)
+        await session.refresh(issued)
+        await session.refresh(purchase)
+        assert order.user_id == issued.user_id == purchase.user_id == canonical.id
+        assert order.total_minor == 12000
+        assert purchase.customer_pass_id == issued.id
+        assert purchase.price_minor == 12345
+        assert issued.remaining_uses == 3
         assert result.merge.actor_staff_id is None
         assert result.merge.points_transferred == left - expired
         assert canonical_state.points_balance == left + right - expired

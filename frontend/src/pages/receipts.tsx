@@ -436,6 +436,14 @@ export function ReceiptDetailPage() {
                 <img
                   src={photo.url}
                   alt="Фотография чека"
+                  onError={() => {
+                    setPhoto(null);
+                    setActionError(
+                      new Error(
+                        "Не удалось показать чек. Загрузите фото ещё раз.",
+                      ),
+                    );
+                  }}
                   style={{ maxWidth: "100%" }}
                 />
               ) : (

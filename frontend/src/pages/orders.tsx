@@ -1,6 +1,7 @@
+import { useFinancialIntent, checkingText } from "../hooks/useFinancialIntent";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { coffeeApi, createIdempotencyKey } from "../api/client";
+import { coffeeApi } from "../api/client";
 import type { CustomerOrder, FulfillmentMode, OrderStatus } from "../api/types";
 import { useCart } from "../components/CartContext";
 import {
@@ -258,6 +259,7 @@ export function CheckoutPage() {
   const [pointRedemptions, setPointRedemptions] = useState<
     Record<string, number>
   >({});
+  const checkout = useFinancialIntent();
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<Error | null>(null);
   const priceDependency = JSON.stringify(
@@ -299,39 +301,39 @@ export function CheckoutPage() {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const order = await coffeeApi.createOrder(
-        {
-          fulfillment_mode: mode,
-          lines: cart.items.map(
-            ({ line_id, menu_item_id, quantity, modifiers }) => ({
-              line_id,
-              menu_item_id,
-              quantity,
-              modifiers,
-            }),
-          ),
-          point_redemptions: Object.entries(pointRedemptions)
-            .filter(([, points]) => points > 0)
-            .map(([venue_id, points]) => ({ venue_id, points })),
-          pickup_location_id: mode === "pickup" ? pickupId : null,
-          delivery_zone_id: mode === "delivery" ? zoneId : null,
-          contact_phone: phone,
-          delivery_address: mode === "delivery" ? address : null,
-          delivery_latitude:
-            mode === "delivery" ? (deliveryPoint?.latitude ?? null) : null,
-          delivery_longitude:
-            mode === "delivery" ? (deliveryPoint?.longitude ?? null) : null,
-          entrance: mode === "delivery" ? entrance || null : null,
-          apartment: mode === "delivery" ? apartment || null : null,
-          floor: mode === "delivery" ? floor || null : null,
-          customer_comment: comment || null,
-          desired_delivery_at:
-            mode === "delivery" && desiredAt
-              ? new Date(desiredAt).toISOString()
-              : null,
-          payment_method: paymentMethod,
-        },
-        createIdempotencyKey(),
+      const payload: Parameters<typeof coffeeApi.createOrder>[0] = {
+        fulfillment_mode: mode,
+        lines: cart.items.map(
+          ({ line_id, menu_item_id, quantity, modifiers }) => ({
+            line_id,
+            menu_item_id,
+            quantity,
+            modifiers,
+          }),
+        ),
+        point_redemptions: Object.entries(pointRedemptions)
+          .filter(([, points]) => points > 0)
+          .map(([venue_id, points]) => ({ venue_id, points })),
+        pickup_location_id: mode === "pickup" ? pickupId : null,
+        delivery_zone_id: mode === "delivery" ? zoneId : null,
+        contact_phone: phone,
+        delivery_address: mode === "delivery" ? address : null,
+        delivery_latitude:
+          mode === "delivery" ? (deliveryPoint?.latitude ?? null) : null,
+        delivery_longitude:
+          mode === "delivery" ? (deliveryPoint?.longitude ?? null) : null,
+        entrance: mode === "delivery" ? entrance || null : null,
+        apartment: mode === "delivery" ? apartment || null : null,
+        floor: mode === "delivery" ? floor || null : null,
+        customer_comment: comment || null,
+        desired_delivery_at:
+          mode === "delivery" && desiredAt
+            ? new Date(desiredAt).toISOString()
+            : null,
+        payment_method: paymentMethod,
+      };
+      const order = await checkout.run(payload, (key) =>
+        coffeeApi.createOrder(payload, key),
       );
       cart.clear();
       navigate(`/orders/${order.id}`, { replace: true });
@@ -625,6 +627,7 @@ export function CheckoutPage() {
           {price.error && (
             <ErrorState error={price.error} onRetry={price.reload} compact />
           )}
+          {checkout.checking && <p role="status">{checkingText}</p>}
           {submitError && <ErrorState error={submitError} compact />}
           <Button type="submit" disabled={submitting || !price.data}>
             {submitting ? "Создаём заказ…" : "Оформить заказ"}

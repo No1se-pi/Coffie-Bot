@@ -163,7 +163,7 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
             initial_points=left,
             remaining_points=left,
             earned_at=NOW,
-            expires_at=None,
+            expires_at=NOW + timedelta(days=7),
         )
         canonical_lot = PointLot(
             id=uuid4(),
@@ -292,6 +292,13 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
             )
             assert replay.idempotent_replay
             assert replay.merge.id == result.merge.id
+        if left:
+            assert await session.scalar(
+                select(PointLot.expires_at).where(
+                    PointLot.wallet_id == canonical_wallet.id,
+                    PointLot.transferred_from_lot_id == source_lot.id,
+                )
+            ) == NOW + timedelta(days=7)
         assert source_wallet.balance_points == 0
         assert canonical_wallet.balance_points == left + right
         assert (

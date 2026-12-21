@@ -562,8 +562,8 @@ async def test_accrual_uses_one_trusted_location_venue_for_rate_and_provenance()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("approve", [True, False])
-async def test_review_serializes_competing_requests(approve: bool) -> None:
+@pytest.mark.parametrize(("approve", "opposite"), [(True, False), (False, False), (True, True)])
+async def test_review_serializes_competing_requests(approve: bool, opposite: bool) -> None:
     engine = create_async_engine(_database_url())
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     actor = await _seed_actor(sessions)
@@ -642,10 +642,21 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
                 await check.scalar(select(AuditEvent.id).where(AuditEvent.object_id == op.id))
                 is None
             )
-        outcomes = await asyncio.gather(
-            decide(approve, key), *(decide(approve, reviewer=other) for _ in range(19))
-        )
-        assert sorted(outcomes) == [False] + [True] * 19
+        if opposite:
+            results = await asyncio.gather(
+                decide(True, key), decide(False, reviewer=other), return_exceptions=True
+            )
+            assert results.count(False) == 1
+            conflict = next(value for value in results if isinstance(value, AppError))
+            assert conflict.status_code == 409
+            approve = results[0] is False
+            winner = actor if approve else other
+        else:
+            outcomes = await asyncio.gather(
+                decide(approve, key), *(decide(approve, reviewer=other) for _ in range(19))
+            )
+            assert sorted(outcomes) == [False] + [True] * 19
+            winner = actor if not outcomes[0] else other
         assert await decide(approve, key)
         with pytest.raises(AppError) as error:
             await decide(not approve)
@@ -669,7 +680,7 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
                 venue_id=venue_id,
                 search="POINTS.",
                 result="committed" if approve else "rejected",
-                actor_user_id=actor.user_id if not outcomes[0] else other.user_id,
+                actor_user_id=winner.user_id,
                 subject_user_id=user_id,
                 started_at=None,
                 ended_at=None,

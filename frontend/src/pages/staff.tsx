@@ -1,3 +1,4 @@
+import { useFinancialIntent, checkingText } from "../hooks/useFinancialIntent";
 import {
   createContext,
   useContext,
@@ -985,18 +986,22 @@ export function QuickOperationsPanel({
       setLoading(false);
     }
   };
+  const redemptionIntent = useFinancialIntent();
   const confirmRedemption = async () => {
     if (!redemption) return;
     setLoading(true);
     setError(null);
     try {
+      const payload = {
+        user_id: client.user_id,
+        purchase_amount_minor: redemption.purchase_amount_minor,
+        requested_points: redemption.requested_points,
+        location_id: redemption.location_id,
+      };
       complete(
-        await coffeeApi.confirmRedemption({
-          user_id: client.user_id,
-          purchase_amount_minor: redemption.purchase_amount_minor,
-          requested_points: redemption.requested_points,
-          location_id: redemption.location_id,
-        }),
+        await redemptionIntent.run(payload, (key) =>
+          coffeeApi.confirmRedemption(payload, key),
+        ),
       );
       setRedemption(null);
     } catch (reason) {
@@ -1171,6 +1176,7 @@ export function QuickOperationsPanel({
           </div>
         </div>
       )}
+      {redemptionIntent.checking && <p role="status">{checkingText}</p>}
       {error && (
         <div className="inline-error" role="alert">
           {error}
@@ -1239,17 +1245,21 @@ export function AccrualPanel({
     }
   };
 
+  const purchaseIntent = useFinancialIntent();
   const confirm = async () => {
     if (!preview) return;
     setLoading(true);
     setError(null);
     try {
-      const operation = await coffeeApi.confirmPurchase({
+      const payload = {
         user_id: client.user_id,
         purchase_amount_minor: preview.purchase_amount_minor,
         stamps_to_add: preview.stamps_to_add,
         location_id: preview.location_id,
-      });
+      };
+      const operation = await purchaseIntent.run(payload, (key) =>
+        coffeeApi.confirmPurchase(payload, key),
+      );
       setResult(operation);
       onCompleted?.(operation);
     } catch (reason) {
@@ -1419,6 +1429,7 @@ export function AccrualPanel({
           </Button>
         </form>
       )}
+      {purchaseIntent.checking && <p role="status">{checkingText}</p>}
       {preview && error && (
         <div className="inline-error" role="alert">
           {error}

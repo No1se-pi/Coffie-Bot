@@ -1095,18 +1095,21 @@ export const coffeeApi = {
           requires_approval: preview.requires_approval,
           location_id: payload.location_id,
         })),
-  confirmPurchase: async (payload: {
-    user_id: string;
-    purchase_amount_minor: number;
-    stamps_to_add: number;
-    location_id: string;
-  }): Promise<OperationResult> =>
+  confirmPurchase: async (
+    payload: {
+      user_id: string;
+      purchase_amount_minor: number;
+      stamps_to_add: number;
+      location_id: string;
+    },
+    idempotencyKey: string,
+  ): Promise<OperationResult> =>
     isDemoMode
       ? demoApi.confirmPurchase(payload)
       : request<BackendOperation>("/staff/operations/purchase", {
           method: "POST",
           body: jsonBody(payload),
-          idempotencyKey: uuid(),
+          idempotencyKey,
         }).then(normalizeOperationResult),
   previewRedemption: async (payload: {
     user_id: string;
@@ -1130,18 +1133,21 @@ export const coffeeApi = {
           balance_after: preview.projected_balance_after,
           location_id: payload.location_id,
         })),
-  confirmRedemption: async (payload: {
-    user_id: string;
-    purchase_amount_minor: number;
-    requested_points: number;
-    location_id: string;
-  }): Promise<OperationResult> =>
+  confirmRedemption: async (
+    payload: {
+      user_id: string;
+      purchase_amount_minor: number;
+      requested_points: number;
+      location_id: string;
+    },
+    idempotencyKey: string,
+  ): Promise<OperationResult> =>
     isDemoMode
       ? demoApi.confirmRedemption(payload)
       : request<BackendOperation>("/staff/operations/redemption", {
           method: "POST",
           body: jsonBody(payload),
-          idempotencyKey: uuid(),
+          idempotencyKey,
         }).then(normalizeOperationResult),
   markVisit: async (userId: string): Promise<OperationResult> =>
     isDemoMode

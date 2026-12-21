@@ -618,12 +618,15 @@ describe("critical Mini App flows", () => {
       stamps_to_add: 2,
       location_id: staffLocations[0]!.id,
     });
-    expect(confirmCall).toHaveBeenCalledWith({
-      user_id: "user-1",
-      purchase_amount_minor: 46000,
-      stamps_to_add: 2,
-      location_id: staffLocations[0]!.id,
-    });
+    expect(confirmCall).toHaveBeenCalledWith(
+      {
+        user_id: "user-1",
+        purchase_amount_minor: 46000,
+        stamps_to_add: 2,
+        location_id: staffLocations[0]!.id,
+      },
+      expect.any(String),
+    );
     await user.click(screen.getByRole("button", { name: "Новая покупка" }));
     expect(newPurchase).toHaveBeenCalledOnce();
   });
@@ -794,7 +797,10 @@ describe("critical Mini App flows", () => {
       location_id: staffLocations[1]!.id,
     };
     expect(previewCall).toHaveBeenCalledWith(expectedPayload);
-    expect(confirmCall).toHaveBeenCalledWith(expectedPayload);
+    expect(confirmCall).toHaveBeenCalledWith(
+      expectedPayload,
+      expect.any(String),
+    );
   });
 
   it("keeps simple reward redemption independent from location payloads", async () => {

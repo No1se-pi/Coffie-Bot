@@ -1,0 +1,249 @@
+{
+  "run_id": "coffie-20261221-rc-01",
+  "images": {
+    "coffie-dec21-backend:rc": "sha256:bfe71469a5ca345c73de26cb55da5b87a50b2baf713eb74836d1d69c0213e96c",
+    "postgres:17-alpine": "sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193",
+    "coffie-dec21-frontend:old": "sha256:00750a5c82475e7270de5173c6ac1cdf7a0e8990af5a48b0729dd0cc19ffce95",
+    "coffie-dec21-frontend:rc": "sha256:43f36c851d68837ac106fba252205e02be9e2b4748a744291170b16097beee78",
+    "coffie-dec21-backend:old": "sha256:d6a496e8ff03cbb8dff24800c1164b06a6a3eeeac61e9512cf00c4994fb7e9ed"
+  },
+  "created": "2026-12-21T20:13:50.9959935+03:00",
+  "sha256": {
+    "MANUAL_MOBILE_QA.md": "55c07dbae961e13e82e653ca48aa9cee20908291d0c22abce329ad43837e3bf2",
+    "firefox-promo-1440.png": "6708861c874b6abbe512c7d6562765d60d4b43f4283a4bff1c2a85071ece2597",
+    "PERFORMANCE_REPORT.md": "adfc6d15eb218680b42fbe1897cd7ae063eebd4a5bd9dfd2c326a95e68b44ac7",
+    "webkit-promo-1440.png": "d4f2b8391fb07c7dc0ccef6b5840320bbba706b8dd8f4a6e9a692d533751ad0b",
+    "webkit-promo-320.png": "3b88450a4965f1de2e3497e14dab761fea69839ce46057e36b69a66fb93ae206",
+    "IDEMPOTENCY_MATRIX.md": "36aa603381eb17a63d84f142e850163aa9d181143d0a5bc58ad6f2da1c9f888a",
+    "RELEASE_CHECKLIST.md": "8ca37b992be09e5c5b071de1d88cd73edfae18ce19bc96accb70b95cc004305e",
+    "chromium-promo-320.png": "3028ad900aaca4046da4e884f7df10db071dd812b2982aa332746e39d1cfccb1",
+    "ROLLBACK.md": "2b06a3c383b9b8533c311b364fc5fff963228ccf11036a7d59a9ff1399098e5b",
+    "index.html": "6bab40f88645c84b40d47358eb94ec42e16f83378065ab54f576ff2b4805fb20",
+    "FINANCIAL_INTEGRITY.md": "124f70e0f2071914c7bca0145a0304ae41ecca7d3039e034418420e5b3b30406",
+    "chromium-promo-1440.png": "527f36fd2ebe9b1dcfa578991c6129623f004d978d5f2b7a9ee025de15870ac5",
+    "CUSTOMER_REPORT.md": "0498e53ae56256c066f833c670a26a2fa4a67c90c9089418f9ec27bca8b8b9a4",
+    "index-Dvw8OCLh.css": "5bd19a8afe83204968802aa280fedf64045bcf2a6cf2c9a283276b879a96d68e",
+    "FAILURE_TESTS.md": "f959e5585581f851087af1d106f1d170b487fa1971c0a099d9bb446c1713c34e",
+    "ACCOUNT_MERGE_AUDIT.md": "71e9f1ade1a49319a8cf0cee5a4c80ebaf880aca8551e2bd1cbd7dedae03eb5d",
+    "anime-dark-banner-P2_wpGb-.png": "421e253c9689905bf9442d5ad0de956d810353adb9c16242f7d8fde863e3b116",
+    "CRITICAL_STABILIZATION.md": "8d073fdffa91e533bf0ca5e81bc4dbc8b7736108e500566559fe8bb63504e7d4",
+    "anime-balance-banner-DAlgLn5x.png": "8bf132e34b52b30b218faf0c3dbb8565920ac3a421eb0aa98a454e5266dd8eec",
+    "dec21-review-rc.png": "0f109eb5a62076f951f5471597a041500d282ff321c0baa2ec1fa27ff0e8dd1c",
+    "index--dEdqns8.js": "9a0c00a8f60a21fb29d9cfcd5ca90fd3b1b1b1280e635c4517cb5d162f757bf8",
+    "firefox-promo-320.png": "594ce4155f0ec57e701a47d62e9be4634abe8326c4325da274e14a22d2ad8ef4",
+    "CLIENT_DIAGNOSTICS.md": "a7dea86476b2fb8c2cac4c203f91f87500213980756c632982884c58653af6a0"
+  },
+  "git": "f29a4b3c5fc5d663a90f46344bf1f13e7834c4ad",
+  "branch": "fix/dec21-critical-stabilization",
+  "application_commit": "04b0f00fb663cf9813b91fa585b89736f5ea68d2",
+  "postgres": "17.10",
+  "schema": "0029",
+  "local": {
+    "node": "22.23.2",
+    "npm": "10.9.8",
+    "python": "3.14.2"
+  },
+  "production": {
+    "snapshot_commit": "8806676",
+    "write": false,
+    "deployed": false
+  },
+  "status": "BLOCKED",
+  "checks": [
+    {
+      "name": "ruff",
+      "command": "Set-Location backend; .\\.venv\\Scripts\\ruff check .",
+      "exit": 0
+    },
+    {
+      "name": "format",
+      "command": "Set-Location backend; .\\.venv\\Scripts\\ruff format --check .",
+      "exit": 0
+    },
+    {
+      "name": "mypy",
+      "command": "$env:APP_DEBUG='false'\n# isolated PostgreSQL configured for this check\nSet-Location backend\n.\\.venv\\Scripts\\python.exe -m mypy app tests scripts",
+      "exit": 0
+    },
+    {
+      "name": "health",
+      "command": "$env:APP_DEBUG='false'\n# isolated PostgreSQL configured for this check\nSet-Location backend\n.\\.venv\\Scripts\\python.exe ../scripts/test_system_health.py",
+      "exit": 0,
+      "passed": 3
+    },
+    {
+      "name": "pytest",
+      "command": "$env:APP_DEBUG='false'\n# isolated PostgreSQL configured for this check\nSet-Location backend\n.\\.venv\\Scripts\\python.exe -m pytest -q --basetemp=.pytest_cache/dec21-rc2 --tb=short",
+      "exit": 0,
+      "passed": 353,
+      "skipped": 0
+    },
+    {
+      "name": "npm test",
+      "command": "Set-Location frontend; npm.cmd test",
+      "exit": 0,
+      "passed": 84,
+      "files": 15
+    },
+    {
+      "name": "npm run lint",
+      "command": "Set-Location frontend; npm.cmd run lint",
+      "exit": 0
+    },
+    {
+      "name": "npm run format:check",
+      "command": "Set-Location frontend; npm.cmd run format:check",
+      "exit": 0
+    },
+    {
+      "name": "npm run build",
+      "command": "Set-Location frontend; npm.cmd run build",
+      "exit": 0
+    },
+    {
+      "name": "npm audit --audit-level=high",
+      "command": "Set-Location frontend; npm.cmd audit --audit-level=high",
+      "exit": 0
+    },
+    {
+      "name": "pip",
+      "command": "$env:PYTHONUTF8='1';$env:PYTHONIOENCODING='utf-8'\n$env:APP_DEBUG='false'\n# isolated PostgreSQL configured for this check\nSet-Location backend\n.\\.venv\\Scripts\\python.exe -m pip_audit --local --progress-spinner off",
+      "exit": 0
+    },
+    {
+      "name": "migration",
+      "command": "$env:APP_DEBUG='false'\n# isolated PostgreSQL configured for this check\nSet-Location backend\n.\\.venv\\Scripts\\python.exe -m alembic check",
+      "exit": 0
+    },
+    {
+      "name": "buildDocker",
+      "command": "docker compose --env-file .env.example -f compose.prod.yaml build backend frontend (isolated image tags)",
+      "exit": 0
+    },
+    {
+      "name": "oldbuild",
+      "command": "git archive 8806676 and docker compose build backend frontend under local old tags",
+      "exit": 0
+    },
+    {
+      "name": "review_rc",
+      "command": "node review21.cjs webkit (6 test receipts, owner, 390px)",
+      "exit": 0
+    },
+    {
+      "name": "blob_rc",
+      "command": "node csp21.cjs (chromium webkit firefox)",
+      "exit": 0
+    },
+    {
+      "name": "promo_rc",
+      "command": "node owner21.cjs chromium (lost reply, localStorage denied)",
+      "exit": 0
+    },
+    {
+      "name": "offline",
+      "command": "node offline21.cjs chromium (abort venue request, abort upload, offline)",
+      "exit": 0
+    },
+    {
+      "name": "swap_old",
+      "command": "docker run disposable frontend and backend from 8806676, curl health + journal SHA",
+      "exit": 0
+    },
+    {
+      "name": "swap_rc",
+      "command": "docker run disposable frontend and backend from 04b0f00, curl health + journal SHA",
+      "exit": 0
+    },
+    {
+      "name": "mixed",
+      "command": "httpx local HTTP read mix, six routes, 405 responses",
+      "exit": 0
+    },
+    {
+      "name": "lookup",
+      "command": "httpx synthetic identity and phone lookups and replay",
+      "exit": 0
+    },
+    {
+      "name": "dbfault",
+      "command": "asyncpg deadlock and lock wait + httpx expired synthetic session",
+      "exit": 0
+    },
+    {
+      "name": "fault_lab",
+      "command": "python -m scripts.fault_lab",
+      "exit": 0,
+      "child_exits_expected": [
+        73,
+        74,
+        75
+      ]
+    },
+    {
+      "name": "dry_run",
+      "command": "python -m scripts.recovery_dry_run <synthetic-case.json>",
+      "exit": 0
+    },
+    {
+      "name": "receipt query lab",
+      "command": "python -m scripts.receipt_lab",
+      "exit": 0,
+      "sql_before": 131,
+      "sql_after": 4
+    },
+    {
+      "name": "merge lab",
+      "command": "python -m scripts.merge_lab",
+      "exit": 0
+    },
+    {
+      "name": "guest mix",
+      "command": "python -m scripts.read_lab",
+      "exit": 0
+    },
+    {
+      "name": "pytest_db",
+      "command": "alembic upgrade head (clean PostgreSQL)",
+      "result": "0029",
+      "exit": null
+    },
+    {
+      "name": "restore",
+      "command": "pg_restore --exit-on-error --no-owner -U postgres -d restored /tmp/lab.dump",
+      "result": "verified by snapshot_sha256",
+      "exit": null
+    }
+  ],
+  "history": [
+    {
+      "name": "initial pip_audit",
+      "exit": 1,
+      "reason": "Windows encoding, then 67 advisory records on 7 packages before upgrade"
+    },
+    {
+      "name": "first write load",
+      "exit": 1,
+      "reason": "daily limit 500 in original test seed; rerun in a separate test copy with limit 10000"
+    },
+    {
+      "name": "blob before fix",
+      "result": "blocked in chromium, webkit and firefox"
+    }
+  ],
+  "journal_sha256": {
+    "restored_before_after_restart": "d95cb68f56da3c8feda748ddfeaf0bd1496312029907eec7188eb96135e97152",
+    "qa_before_old_after_rc": "c3bfb26f883febeb0ecf8e9ec69bbc54fa7778bc25a10bd00c3a7014fb5087a7"
+  },
+  "other_sha256": {
+    "synthetic-lab.dump": "5647ceff792663baf4411962b8e5363f8e2967a8154d5ea1d0101b7d6b052fff",
+    "container/index.html": "7431383166f48262a985730ef6bf828e5951104b95f30b132489e5b8c58c2da9",
+    "container/index-DSPXsEgA.js": "fd5b9a65afe9d2aa5aa4832f2a95deab1eb7bcd2bd63b525e44206019b863333"
+  },
+  "notes": [
+    "Artifact map includes local frontend build, synthetic screenshots in TEMP and reports. Images are local, not production digests.",
+    "One-off scripts ran outside Git on synthetic fixtures. Screenshots, traces, secrets, database dumps and builds are excluded.",
+    "No physical Telegram devices, production restore, GitHub Actions run or deployment for this candidate.",
+    "Null exit means the numeric exit code was not retained separately. Database state was checked."
+  ]
+}

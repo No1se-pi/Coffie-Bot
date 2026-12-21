@@ -1,3 +1,4 @@
+import { displayed } from "../diagnostics";
 import { Diagnostics } from "../components/Diagnostics";
 import {
   useContext,
@@ -47,6 +48,10 @@ export function getTimeGreeting(date = new Date()): string {
 
 export function HomePage() {
   const resource = useResource(coffeeApi.getHome, [], true);
+  useEffect(() => {
+    if (resource.data && !resource.loading && !resource.error)
+      displayed("balance", resource.data.card);
+  }, [resource.data, resource.loading, resource.error]);
   const [newsIndex, setNewsIndex] = useState(0);
   const [reminderError, setReminderError] = useState<Error | null>(null);
   const [reminderBusy, setReminderBusy] = useState(false);
@@ -357,6 +362,10 @@ export function HomePage() {
 
 export function CardPage() {
   const resource = useResource(coffeeApi.getCard, [], true);
+  useEffect(() => {
+    if (resource.data && !resource.loading && !resource.error)
+      displayed("balance", resource.data);
+  }, [resource.data, resource.loading, resource.error]);
   return (
     <Page
       title="Мой QR"

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.core.errors import AppError, ErrorCode
+from app.core.logging import observe_event
 from app.db.session import get_db_session
 from app.models.access import Session, StaffMember, User
 from app.models.enums import PermissionCode, Role, UserStatus
@@ -180,11 +181,14 @@ async def get_current_actor(
         if settings.session_token_pepper is not None
         else None
     )
-    return await load_actor(
+    actor = await load_actor(
         session,
         raw_token=credentials.credentials,
         pepper=pepper,
     )
+    if request.method != "GET" and not request.url.path.endswith("/diagnostics"):
+        observe_event(__name__, "actor_authenticated", service="backend", outcome="ok")
+    return actor
 
 
 def require_roles(*allowed_roles: Role) -> Callable[..., Awaitable[Actor]]:

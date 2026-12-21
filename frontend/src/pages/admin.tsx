@@ -1,5 +1,5 @@
 import { useFinancialIntent, checkingText } from "../hooks/useFinancialIntent";
-import { code, observe } from "../diagnostics";
+import { code, observe, displayed } from "../diagnostics";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -307,6 +307,10 @@ export function AccrualReviews({
     [offset, version],
   );
   const [finished, finish] = useState<string[]>([]);
+  useEffect(() => {
+    if (queue.data && !queue.error && !queue.loading)
+      displayed("review", queue.data);
+  }, [queue.data, queue.loading, queue.error]);
   const pending = queue.data?.filter((item) => !finished.includes(item.id));
   const sync = () => {
     setOffset(0);
@@ -4279,7 +4283,7 @@ function PromotionEditor({
 }: {
   promotion: Promotion | null;
   onCancel: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (id: string, trace: string) => Promise<void>;
 }) {
   const [diagnostic] = useState(code);
   const venues = useResource(coffeeApi.getVenues);
@@ -4332,6 +4336,10 @@ function PromotionEditor({
     event.preventDefault();
     observe("promotion", "click", diagnostic);
     if (!title.trim() || !text.trim()) {
+      observe("promotion", "invalid", diagnostic);
+      document
+        .getElementById(title.trim() ? "promo-body" : "promo-title")
+        ?.focus();
       setError("Укажите заголовок и текст материала");
       return;
     }
@@ -4349,12 +4357,15 @@ function PromotionEditor({
     const startIso = startsAt ? new Date(startsAt).toISOString() : null;
     const endIso = endsAt ? new Date(endsAt).toISOString() : null;
     if (startIso && endIso && endIso <= startIso) {
+      observe("promotion", "invalid", diagnostic);
+      document.getElementById("promo-end")?.focus();
       setError("Конец публикации должен быть позже начала");
       return;
     }
     setSaving(true);
     setError(null);
     try {
+      observe("promotion", "valid", diagnostic);
       const payload = {
         ...(!promotion && venueId ? { venue_id: venueId } : {}),
         title: title.trim(),
@@ -4369,14 +4380,13 @@ function PromotionEditor({
         starts_at: startIso,
         ends_at: endIso,
       };
-      if (promotion)
-        await coffeeApi.savePromotion(promotion, payload, diagnostic);
-      else
-        await draft.run(payload, (key) =>
-          coffeeApi.savePromotion(null, payload, diagnostic, key),
-        );
+      const saved = promotion
+        ? await coffeeApi.savePromotion(promotion, payload, diagnostic)
+        : await draft.run(payload, (key) => {
+            return coffeeApi.savePromotion(null, payload, diagnostic, key);
+          });
       observe("promotion", "saved", diagnostic);
-      await onSaved();
+      await onSaved(saved.id, diagnostic);
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Не удалось сохранить акцию",
@@ -4480,12 +4490,14 @@ function PromotionEditor({
         </Field>
         <Field label="Заголовок">
           <input
+            id="promo-title"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />
         </Field>
         <Field label="Текст">
           <textarea
+            id="promo-body"
             rows={4}
             value={text}
             onChange={(event) => setText(event.target.value)}
@@ -4557,6 +4569,7 @@ function PromotionEditor({
           <Field label="Окончание">
             <input
               type="datetime-local"
+              id="promo-end"
               value={endsAt}
               onChange={(event) => setEndsAt(event.target.value)}
             />
@@ -4602,6 +4615,18 @@ export function AdminPromotionsPage() {
   const [error, setError] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<Promotion | null>(null);
+  const completed = useRef<{ id: string; trace: string } | null>(null);
+  useEffect(() => {
+    const saved = completed.current;
+    if (
+      saved &&
+      !editorOpen &&
+      resource.data?.items.some((item) => item.id === saved.id)
+    ) {
+      observe("promotion", "rendered", saved.trace);
+      completed.current = null;
+    }
+  }, [editorOpen, resource.data]);
   const publish = async (id: string) => {
     const promotion = resource.data?.items.find((item) => item.id === id);
     if (!promotion) return;
@@ -4729,7 +4754,8 @@ export function AdminPromotionsPage() {
           key={editing?.id ?? "new-promotion"}
           promotion={editing}
           onCancel={() => setEditorOpen(false)}
-          onSaved={async () => {
+          onSaved={async (id, trace) => {
+            completed.current = { id, trace };
             await resource.reload();
             setEditorOpen(false);
           }}

@@ -11,6 +11,9 @@ type Flow =
   | "auth"
   | "other";
 type Stage =
+  | "parsed"
+  | "valid"
+  | "retry"
   | "open"
   | "ready"
   | "click"
@@ -58,6 +61,18 @@ let queue: {
 let busy = false;
 let attempts = 0;
 let timer: number | undefined;
+// Correlate a rendered resource without decorating, retaining or logging its contents.
+const responses = new WeakMap<object, string>();
+export function parsed(value: unknown, id: string) {
+  if (value && typeof value === "object") responses.set(value, id);
+}
+export function displayed(flow: Flow, value: object) {
+  const id = responses.get(value);
+  if (id) {
+    observe(flow, "rendered", id);
+    responses.delete(value);
+  }
+}
 export function observe(flow: Flow, stage: Stage, id = code(), status = 0) {
   if (!id) return;
   if (
@@ -71,6 +86,7 @@ export function observe(flow: Flow, stage: Stage, id = code(), status = 0) {
       "rejected",
       "offline",
       "camera",
+      "stale",
     ].includes(stage)
   ) {
     diagnosticState.lastCode = id;
@@ -160,6 +176,7 @@ export function installDiagnostics(token: () => string | null) {
       ),
     true,
   );
+  window.addEventListener("vite:preloadError", () => observe("app", "stale"));
   window.addEventListener("unhandledrejection", () =>
     observe("app", "rejected"),
   );

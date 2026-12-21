@@ -89,11 +89,21 @@ def create_app(*, settings: Settings | None = None, database: Database | None = 
             diagnostic_code=diagnostic or None,
             app_version=resolved_settings.app_version,
         )
+        trace_write = request.method in {
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+        } and not request.url.path.endswith("/diagnostics")
+        if trace_write:
+            observe_event(__name__, "request_received", service="backend")
         started = perf_counter()
         code = 500
         try:
             response: Response = await call_next(request)
             code = response.status_code
+            if trace_write:
+                observe_event(__name__, "response_prepared", service="backend", status=code)
         finally:
             # Only the route template is safe. Paths and queries can contain QR tokens.
             route = getattr(request.scope.get("route"), "path", "unmatched")

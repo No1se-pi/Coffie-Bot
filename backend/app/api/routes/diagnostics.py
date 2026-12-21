@@ -19,6 +19,9 @@ class Observation(BaseModel):
     code: str = Field(pattern=r"^CF-[A-F0-9]{12}$", max_length=15)
     stage: Literal[
         "open",
+        "parsed",
+        "valid",
+        "retry",
         "ready",
         "click",
         "invalid",

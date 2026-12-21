@@ -3,6 +3,7 @@ import {
   diagnosticState,
   installDiagnostics,
   observe,
+  parsed,
   requestFlow,
 } from "../diagnostics";
 import type {
@@ -196,8 +197,14 @@ async function request<T>(
     } finally {
       clearTimeout(timeout);
     }
-  } catch {
-    observe(flow, "network", diagnostic);
+  } catch (reason) {
+    observe(
+      flow,
+      reason instanceof DOMException && reason.name === "AbortError"
+        ? "timeout"
+        : "network",
+      diagnostic,
+    );
     throw new ApiError(
       "Не удалось связаться с сервером. Проверьте подключение.",
       {
@@ -238,6 +245,8 @@ async function request<T>(
   if (response.status === 204) return undefined as T;
   try {
     const result = (await response.json()) as T;
+    parsed(result, diagnostic);
+    observe(flow, "parsed", diagnostic, response.status);
     diagnosticState.lastSync = new Date().toLocaleTimeString("ru-RU");
     return result;
   } catch {

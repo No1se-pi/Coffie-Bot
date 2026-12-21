@@ -72,6 +72,9 @@ class FakePhoneLinkRepository:
         del for_update
         return self.identities.get((provider, subject))
 
+    async def list_identities(self, user_id: UUID) -> list[CustomerIdentity]:
+        return [i for i in self.identities.values() if i.user_id == user_id]
+
     async def get_user(self, user_id: UUID, *, for_update: bool) -> User | None:
         del for_update
         return self.users.get(user_id)
@@ -205,3 +208,18 @@ async def test_phone_link_coordinator_merges_the_phone_only_candidate() -> None:
         phone_subject="+79261234567",
         now=NOW,
     )
+
+
+@pytest.mark.asyncio
+async def test_second_number_requires_review() -> None:
+    repository = FakePhoneLinkRepository(_user(telegram_id=12345))
+    service = CustomerService(cast(CustomerRepositoryPort, repository))
+    for number in ("89261234567", "+7(926)1234567"):
+        await service.link_verified_telegram_contact(
+            telegram_id=12345, contact_user_id=12345, phone=number
+        )
+    with pytest.raises(AppError) as exc:
+        await service.link_verified_telegram_contact(
+            telegram_id=12345, contact_user_id=12345, phone="89261234568"
+        )
+    assert exc.value.code == "phone_already_linked"

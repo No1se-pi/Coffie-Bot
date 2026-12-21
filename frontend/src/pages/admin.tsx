@@ -4251,6 +4251,13 @@ export function AdminMenuPage() {
   );
 }
 
+function localInputTime(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+}
 function PromotionEditor({
   promotion,
   onCancel,
@@ -4282,24 +4289,35 @@ function PromotionEditor({
   const [imageUrl, setImageUrl] = useState(promotion?.image_url ?? "");
   const [uploading, setUploading] = useState(false);
   const [startsAt, setStartsAt] = useState(
-    promotion?.starts_at?.slice(0, 16) ?? "",
+    localInputTime(promotion?.starts_at),
   );
-  const [endsAt, setEndsAt] = useState(promotion?.ends_at?.slice(0, 16) ?? "");
+  const [endsAt, setEndsAt] = useState(localInputTime(promotion?.ends_at));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!venueId && venues.data?.items[0]) {
+    if (
+      !promotion &&
+      !venueId &&
+      venues.data?.items.length === 1 &&
+      venues.data.items[0]
+    ) {
       setVenueId(venues.data.items[0].id);
     }
-  }, [venueId, venues.data]);
+  }, [venueId, venues.data, promotion]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() || !text.trim()) {
       setError("Укажите заголовок и текст материала");
       return;
     }
-    if (!venueId && !promotion) {
-      setError("Выберите заведение");
+    if (
+      !promotion &&
+      (venues.loading ||
+        venues.error ||
+        !venues.data?.items.some((v) => v.id === venueId))
+    ) {
+      setError("Выберите заведение в начале формы");
+      document.getElementById("promotion-venue")?.focus();
       return;
     }
     const startIso = startsAt ? new Date(startsAt).toISOString() : null;
@@ -4351,20 +4369,53 @@ function PromotionEditor({
             <option value="promotion">Акция или предложение со скидкой</option>
           </select>
         </Field>
-        <Field label="Заведение">
-          <select
-            value={venueId}
-            disabled={Boolean(promotion)}
-            onChange={(event) => setVenueId(event.target.value)}
+        {venues.loading && <Loader label="Загружаем заведения…" />}
+        {!venues.loading && (venues.error || !venues.data?.items.length) ? (
+          <div role="alert">
+            <p>
+              {venues.error
+                ? "Не удалось загрузить список заведений."
+                : "Нет активных заведений. Проверьте настройки заведений."}
+            </p>
+            <Button type="button" onClick={() => void venues.reload()}>
+              Повторить загрузку заведений
+            </Button>
+          </div>
+        ) : (
+          <Field
+            label="Заведение"
+            hint={
+              promotion
+                ? "Заведение закреплено при создании материала."
+                : organizationWide
+                  ? "Выберите основное заведение. Материал увидит вся сеть."
+                  : "Выберите бренд, а не физическую точку."
+            }
           >
-            <option value="">Выберите заведение</option>
-            {venues.data?.items.map((venue) => (
-              <option key={venue.id} value={venue.id}>
-                {venue.name}
+            <select
+              id="promotion-venue"
+              value={venueId}
+              disabled={Boolean(promotion) || venues.loading}
+              onChange={(event) => {
+                setVenueId(event.target.value);
+                setError(null);
+              }}
+            >
+              <option value="" disabled>
+                Выберите заведение
               </option>
-            ))}
-          </select>
-        </Field>
+              {promotion &&
+                !venues.data?.items.some((v) => v.id === venueId) && (
+                  <option value={venueId}>Исходное заведение недоступно</option>
+                )}
+              {venues.data?.items.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <label className="checkbox">
           <input
             type="checkbox"
@@ -4479,7 +4530,17 @@ function PromotionEditor({
           <Button type="button" variant="secondary" onClick={onCancel}>
             Отмена
           </Button>
-          <Button type="submit" disabled={saving || uploading}>
+          <Button
+            type="submit"
+            disabled={
+              saving ||
+              uploading ||
+              (!promotion &&
+                (venues.loading ||
+                  !!venues.error ||
+                  !venues.data?.items.length))
+            }
+          >
             {saving ? "Сохраняем…" : "Сохранить материал"}
           </Button>
         </div>

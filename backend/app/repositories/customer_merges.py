@@ -15,9 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.access import Session, StaffMember, User
 from app.models.cards import UserCard
 from app.models.customers import CustomerIdentity, CustomerMerge
+from app.models.engagement import CustomerPass, PassPurchase
 from app.models.enums import CardStatus
 from app.models.loyalty import LoyaltySettings, Reward, UserLoyaltyState, Visit
 from app.models.loyalty_v2 import LoyaltyWallet, PointLot
+from app.models.orders import CustomerOrder
 from app.models.staff import FeedbackItem
 from app.repositories.loyalty_v2 import LotRouteDestination, PointLedgerRepository
 
@@ -46,6 +48,9 @@ class LockedMergeContext:
     source_route_lots: list[PointLot]
     terminal_routes: dict[UUID, LotRouteDestination | None]
     route_timestamp_floor: datetime | None
+    purchases: tuple[PassPurchase, ...] = ()
+    orders: tuple[CustomerOrder, ...] = ()
+    passes: tuple[CustomerPass, ...] = ()
 
 
 class CustomerMergeRepository:
@@ -118,7 +123,11 @@ class CustomerMergeRepository:
         ordered_ids = sorted((source_user_id, canonical_user_id), key=lambda value: value.int)
         users = list(
             await self._session.scalars(
-                select(User).where(User.id.in_(ordered_ids)).order_by(User.id).with_for_update()
+                select(User)
+                .where(User.id.in_(ordered_ids))
+                .order_by(User.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         users_by_id = {item.id: item for item in users}
@@ -131,6 +140,7 @@ class CustomerMergeRepository:
                 .where(StaffMember.user_id.in_(ordered_ids))
                 .order_by(StaffMember.user_id, StaffMember.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         staff_by_user_id = {item.user_id: item for item in staff}
@@ -141,6 +151,7 @@ class CustomerMergeRepository:
                 .where(UserLoyaltyState.user_id.in_(ordered_ids))
                 .order_by(UserLoyaltyState.user_id, UserLoyaltyState.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         states_by_user_id = {item.user_id: item for item in loyalty_states}
@@ -218,6 +229,7 @@ class CustomerMergeRepository:
                     CustomerIdentity.id,
                 )
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         identities_by_user_id: dict[UUID, list[CustomerIdentity]] = {
@@ -251,6 +263,7 @@ class CustomerMergeRepository:
                 )
                 .order_by(Session.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         active_cards = list(
@@ -262,6 +275,7 @@ class CustomerMergeRepository:
                 )
                 .order_by(UserCard.user_id, UserCard.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         source_cards = [item for item in active_cards if item.user_id == source_user_id]
@@ -277,6 +291,7 @@ class CustomerMergeRepository:
                 .where(Reward.user_id == source_user_id)
                 .order_by(Reward.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         source_feedback = list(
@@ -285,10 +300,42 @@ class CustomerMergeRepository:
                 .where(FeedbackItem.user_id == source_user_id)
                 .order_by(FeedbackItem.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
 
+        # Lock both sets to reject idempotency collisions before reassigning ownership.
+        orders = tuple(
+            await self._session.scalars(
+                select(CustomerOrder)
+                .where(CustomerOrder.user_id.in_(ordered_ids))
+                .order_by(CustomerOrder.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        purchases = tuple(
+            await self._session.scalars(
+                select(PassPurchase)
+                .where(PassPurchase.user_id.in_(ordered_ids))
+                .order_by(PassPurchase.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        passes = tuple(
+            await self._session.scalars(
+                select(CustomerPass)
+                .where(CustomerPass.user_id == source_user_id)
+                .order_by(CustomerPass.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
         return LockedMergeContext(
+            orders=orders,
+            purchases=purchases,
+            passes=passes,
             settings=settings,
             source=LockedMergeProfile(
                 user=users_by_id[source_user_id],

@@ -231,7 +231,7 @@ describe("Loyalty V2 frontend", () => {
     expect(requestContact).toHaveBeenCalledTimes(1);
     expect(
       await screen.findByText(
-        "Телефон подключён. Баланс и история прежнего профиля объединены.",
+        "Телефон подтверждён. Проверьте обновлённый баланс ниже.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Телефон +79261234567")).toBeInTheDocument();

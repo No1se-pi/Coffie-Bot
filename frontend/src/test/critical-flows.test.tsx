@@ -2041,3 +2041,45 @@ describe("critical Mini App flows", () => {
     ).toBeVisible();
   });
 });
+it("recovers promotion venues without losing the draft or silently picking the first", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(coffeeApi, "getAdminPromotions").mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 50,
+  });
+  vi.spyOn(coffeeApi, "getVenues")
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValue({ items: venues, total: 3, page: 1, page_size: 3 });
+  render(
+    <MemoryRouter>
+      <AdminPromotionsPage />
+    </MemoryRouter>,
+  );
+  await user.click(await screen.findByText("Создать акцию"));
+  await user.type(screen.getByLabelText("Заголовок"), "Зимний кофе");
+  await user.click(await screen.findByText("Повторить загрузку заведений"));
+  const selector = await screen.findByLabelText("Заведение");
+  expect(selector).toHaveValue("");
+  await user.selectOptions(selector, foodVenue.id);
+  await user.type(screen.getByLabelText("Текст"), "Описание");
+  expect(screen.getByLabelText("Заголовок")).toHaveValue("Зимний кофе");
+  expect(selector).toHaveValue(foodVenue.id);
+});
+it("does not present a stale zero or QR after a failed card refresh", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(coffeeApi, "getCard")
+    .mockResolvedValueOnce({ ...card, balance_points: 0 })
+    .mockRejectedValue(new Error("offline"));
+  render(
+    <MemoryRouter>
+      <CardPage />
+    </MemoryRouter>,
+  );
+  await screen.findByTestId("customer-card-qr");
+  await user.click(screen.getByLabelText("Обновить QR"));
+  await screen.findByRole("alert");
+  expect(screen.queryByTestId("customer-card-qr")).toBeNull();
+  expect(screen.queryByText("0")).toBeNull();
+});

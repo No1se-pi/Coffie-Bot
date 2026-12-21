@@ -567,6 +567,7 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
     engine = create_async_engine(_database_url())
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     actor = await _seed_actor(sessions)
+    other = await _seed_actor(sessions)
     user_id, wallet_id = await _seed_active_customer(sessions, balance=0)
     venue_id, location_id = uuid4(), uuid4()
     op = _operation(user_id, LoyaltyOperationType.PURCHASE_ACCRUAL, delta=37, marker="review")
@@ -600,12 +601,12 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
         await session.flush()
         session.add(op)
 
-    async def decide(value: bool, key: str | None = None) -> bool:
+    async def decide(value: bool, key: str | None = None, reviewer: Actor = actor) -> bool:
         async with sessions() as session:
             service = LoyaltyService(LoyaltyRepository(session))
             await service.pending_accruals(actor)
             result = await service.review_accrual(
-                actor, operation_id=op.id, approve=value, idempotency_key=key or str(uuid4())
+                reviewer, operation_id=op.id, approve=value, idempotency_key=key or str(uuid4())
             )
             return result.idempotent_replay
 
@@ -641,7 +642,10 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
                 await check.scalar(select(AuditEvent.id).where(AuditEvent.object_id == op.id))
                 is None
             )
-        assert sorted(await asyncio.gather(decide(approve, key), decide(approve))) == [False, True]
+        outcomes = await asyncio.gather(
+            decide(approve, key), *(decide(approve, reviewer=other) for _ in range(19))
+        )
+        assert sorted(outcomes) == [False] + [True] * 19
         assert await decide(approve, key)
         with pytest.raises(AppError) as error:
             await decide(not approve)
@@ -665,7 +669,7 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
                 venue_id=venue_id,
                 search="POINTS.",
                 result="committed" if approve else "rejected",
-                actor_user_id=actor.user_id,
+                actor_user_id=actor.user_id if not outcomes[0] else other.user_id,
                 subject_user_id=user_id,
                 started_at=None,
                 ended_at=None,
@@ -691,6 +695,7 @@ async def test_review_serializes_competing_requests(approve: bool) -> None:
             )
     finally:
         await _cleanup(engine, actor_user_id=actor.user_id, customer_user_ids={user_id})
+        await _cleanup(engine, actor_user_id=other.user_id, customer_user_ids=set())
         async with engine.begin() as connection:
             await connection.execute(delete(Location).where(Location.id == location_id))
             await connection.execute(delete(Venue).where(Venue.id == venue_id))

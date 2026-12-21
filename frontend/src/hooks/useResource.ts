@@ -10,6 +10,7 @@ export interface ResourceState<T> {
 export function useResource<T>(
   loader: () => Promise<T>,
   dependencies: readonly unknown[] = [],
+  refreshOnResume = false,
 ): ResourceState<T> {
   const loaderRef = useRef(loader);
   const requestId = useRef(0);
@@ -45,5 +46,17 @@ export function useResource<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, ...dependencies]);
 
+  useEffect(() => {
+    if (!refreshOnResume) return;
+    const resume = () => {
+      if (document.visibilityState === "visible") void reload();
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+    };
+  }, [refreshOnResume, reload]);
   return { data, loading, error, reload };
 }

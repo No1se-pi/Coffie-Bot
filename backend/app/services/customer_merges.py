@@ -444,6 +444,15 @@ class CustomerMergeService:
                 card.revoked_by_staff_id = actor_staff_id
                 card.revoke_reason = "Аккаунт объединён с основным профилем"
                 card.updated_at = current_time
+            # Keep order, payment and pass identifiers and immutable snapshots intact.
+            for order in context.orders:
+                if order.user_id == source_user_id:
+                    order.user_id = canonical_user_id
+            for purchase in context.purchases:
+                if purchase.user_id == source_user_id:
+                    purchase.user_id = canonical_user_id
+            for customer_pass in context.passes:
+                customer_pass.user_id = canonical_user_id
             for reward in context.source_rewards:
                 reward.user_id = canonical_user_id
                 reward.updated_at = current_time
@@ -523,10 +532,18 @@ class CustomerMergeService:
 
 
 def _preview(context: LockedMergeContext) -> CustomerMergePreview:
+    for records in (context.orders, context.purchases):
+        if len({r.idempotency_key for r in records}) != len(records):
+            _conflict(
+                "merge_key_collision", "Совпали ключи заказов. Нужна проверка администратора."
+            )
     _assert_merge_wallet_invariants(context)
     visit_winner_id = _visit_snapshot_winner(context)
     birthday_conflict = _birthday_conflict(context)
     snapshot = {
+        "orders": [str(o.id) for o in context.orders],
+        "purchases": [str(p.id) for p in context.purchases],
+        "passes": [str(p.id) for p in context.passes],
         "wallet_mode": context.settings.wallet_mode.value,
         "settings_updated_at": context.settings.updated_at,
         "source": _hashable_profile(context.source),

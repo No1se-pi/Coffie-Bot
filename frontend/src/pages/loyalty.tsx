@@ -31,9 +31,9 @@ function wait(milliseconds: number): Promise<void> {
 
 export function LoyaltyPage() {
   const actor = useContext(AuthContext)?.actor ?? null;
-  const wallets = useResource(coffeeApi.getMyWallets);
+  const wallets = useResource(coffeeApi.getMyWallets, [], true);
   const birthday = useResource(coffeeApi.getMyBirthday);
-  const identities = useResource(coffeeApi.getMyIdentities);
+  const identities = useResource(coffeeApi.getMyIdentities, [], true);
   const [month, setMonth] = useState("");
   const [day, setDay] = useState("");
   const [saving, setSaving] = useState(false);
@@ -110,7 +110,7 @@ export function LoyaltyPage() {
           birthday.reload(),
         ]);
         setPhoneMessage(
-          "Телефон подключён. Баланс и история прежнего профиля объединены.",
+          "Телефон подтверждён. Проверьте обновлённый баланс ниже.",
         );
         return true;
       }
@@ -233,7 +233,10 @@ export function LoyaltyPage() {
       {wallets.error && (
         <ErrorState error={wallets.error} onRetry={wallets.reload} />
       )}
-      {wallets.data && (
+      {wallets.data && (wallets.loading || wallets.error) && (
+        <p role="status">Баланс устарел. Дождитесь обновления.</p>
+      )}
+      {wallets.data && !wallets.error && !wallets.loading && (
         <>
           <Panel>
             <div className="section-heading">

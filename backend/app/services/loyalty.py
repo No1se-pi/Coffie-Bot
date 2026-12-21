@@ -2032,10 +2032,14 @@ class LoyaltyService:
             initial = await self._repository.get_operation(operation_id, for_update=False)
             if initial is None or initial.operation_type != LoyaltyOperationType.PURCHASE_ACCRUAL:
                 _raise_not_found("Заявка не найдена")
-            _require_not_self(actor, initial.user_id)
+            # The original request keeps its historical customer and receipt.
+            recipient = await self._repository.resolve_terminal_user_id(initial.user_id)
+            if recipient is None:
+                _raise_not_found("Профиль гостя не найден")
+            _require_not_self(actor, recipient)
             if initial.actor_user_id == actor.user_id:
                 _raise_forbidden("Свою заявку должен проверить другой администратор")
-            context = await self._require_context(initial.user_id, for_update=True)
+            context = await self._require_context(recipient, for_update=True)
             op = await self._repository.get_operation(operation_id, for_update=True)
             if op is None:
                 _raise_not_found("Заявка не найдена")
@@ -2076,7 +2080,7 @@ class LoyaltyService:
                         boundary_minutes=context.settings.business_day_boundary_minutes,
                     )
                     used = await self._repository.accrued_points_between(
-                        user_id=op.user_id, started_at=start, ended_at=end
+                        user_id=recipient, started_at=start, ended_at=end
                     )
                     if used + op.points_delta > limit:
                         _raise_conflict("daily_limit", "Заявка превышает остаток дневного лимита")
@@ -2104,7 +2108,7 @@ class LoyaltyService:
             }
             audit = _audit_event(
                 actor=actor,
-                subject_user_id=op.user_id,
+                subject_user_id=recipient,
                 object_id=op.id,
                 object_type="loyalty_operation",
                 event_type=event,
@@ -2119,7 +2123,7 @@ class LoyaltyService:
                     [
                         NotificationOutbox(
                             id=uuid4(),
-                            user_id=op.user_id,
+                            user_id=recipient,
                             event_type=event,
                             payload=payload,
                             idempotency_key=action_key,

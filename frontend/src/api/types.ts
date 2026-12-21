@@ -203,6 +203,7 @@ export interface AdminCustomerBirthday {
 }
 
 export interface CardData {
+  phone_linked?: boolean;
   phone_qr_reminder?: string | null;
   user_id: string;
   display_name: string;

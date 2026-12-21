@@ -82,6 +82,7 @@ class MeResponse(ApiSchema):
 
 
 class CardResponse(ApiSchema):
+    phone_linked: bool = False
     phone_qr_reminder: str | None = None
     user_id: UUID
     display_name: str
@@ -211,6 +212,7 @@ def card_response(record: CardViewRecord) -> CardResponse:
         qr_payload=record.card.qr_token,
         short_code=record.card.short_code,
         balance_points=record.loyalty_state.points_balance,
+        phone_linked=record.phone_linked,
         currency_name=settings.currency_name if settings is not None else "баллы",
         visits_enabled=settings.visits_enabled if settings is not None else False,
         visit_streak=record.loyalty_state.visit_streak,

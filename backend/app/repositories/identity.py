@@ -59,6 +59,7 @@ class CardViewRecord:
     card: UserCard
     loyalty_state: UserLoyaltyState
     settings: LoyaltySettings | None
+    phone_linked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,7 +455,19 @@ class IdentityRepository:
 
     async def get_card_view(self, user_id: UUID) -> CardViewRecord | None:
         statement = (
-            select(User, UserCard, UserLoyaltyState, LoyaltySettings)
+            select(
+                User,
+                UserCard,
+                UserLoyaltyState,
+                LoyaltySettings,
+                select(CustomerIdentity.id)
+                .where(
+                    CustomerIdentity.user_id == User.id,
+                    CustomerIdentity.provider == IdentityProvider.PHONE,
+                    CustomerIdentity.is_verified.is_(True),
+                )
+                .exists(),
+            )
             .join(UserCard, UserCard.user_id == User.id)
             .join(UserLoyaltyState, UserLoyaltyState.user_id == User.id)
             .outerjoin(LoyaltySettings, LoyaltySettings.singleton_key == "default")
@@ -471,6 +484,7 @@ class IdentityRepository:
             card=row[1],
             loyalty_state=row[2],
             settings=row[3],
+            phone_linked=row[4],
         )
 
     async def list_history(

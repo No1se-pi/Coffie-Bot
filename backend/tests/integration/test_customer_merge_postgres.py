@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.models.access import Session, StaffMember, User
 from app.models.audit import AuditEvent
 from app.models.cards import UserCard
-from app.models.content import Venue
+from app.models.content import Location, Venue
 from app.models.customers import CustomerIdentity, CustomerMerge
 from app.models.enums import (
     CardStatus,
@@ -51,6 +51,7 @@ from app.repositories.loyalty import LoyaltyRepository
 from app.repositories.loyalty_v2 import PointLedgerRepository
 from app.security.rbac import Actor
 from app.services.customer_merges import CustomerMergeService
+from app.services.loyalty import LoyaltyService
 
 NOW = datetime(2026, 8, 24, 12, tzinfo=UTC)
 
@@ -97,7 +98,8 @@ def _card(user_id: UUID, marker: str) -> UserCard:
 
 
 @pytest.mark.asyncio
-async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
+@pytest.mark.parametrize(("left", "right"), [(25, 10), (500, 0), (500, 200), (0, 0)])
+async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, right: int) -> None:
     """The customer path stores a nullable staff actor and keeps history visible."""
 
     engine = create_async_engine(_database_url())
@@ -120,13 +122,13 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
             role=Role.STAFF,
             is_active=True,
         )
-        source_state = _state(source.id, points=25, stamps=2)
-        canonical_state = _state(canonical.id, points=10, stamps=1)
+        source_state = _state(source.id, points=left, stamps=2)
+        canonical_state = _state(canonical.id, points=right, stamps=1)
         source_wallet = LoyaltyWallet(
-            id=uuid4(), user_id=source.id, venue_id=None, balance_points=25, version=1
+            id=uuid4(), user_id=source.id, venue_id=None, balance_points=left, version=1
         )
         canonical_wallet = LoyaltyWallet(
-            id=uuid4(), user_id=canonical.id, venue_id=None, balance_points=10, version=1
+            id=uuid4(), user_id=canonical.id, venue_id=None, balance_points=right, version=1
         )
         historical_operation = LoyaltyOperation(
             id=uuid4(),
@@ -137,9 +139,9 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
             status=OperationStatus.COMMITTED,
             idempotency_key=f"phone-history:{marker}",
             request_hash="e" * 64,
-            points_delta=25,
+            points_delta=left,
             balance_before=0,
-            balance_after=25,
+            balance_after=left,
             reason="Phone profile history",
             occurred_at=NOW,
         )
@@ -147,9 +149,9 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
             id=uuid4(),
             operation_id=historical_operation.id,
             user_id=source.id,
-            delta=25,
+            delta=left,
             balance_before=0,
-            balance_after=25,
+            balance_after=left,
             created_at=NOW,
         )
         source_lot = PointLot(
@@ -158,8 +160,8 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
             source_operation_id=historical_operation.id,
             source_venue_id=None,
             source_type=PointLotSourceType.ADMIN_ADJUSTMENT,
-            initial_points=25,
-            remaining_points=25,
+            initial_points=left,
+            remaining_points=left,
             earned_at=NOW,
             expires_at=None,
         )
@@ -169,8 +171,8 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
             source_operation_id=None,
             source_venue_id=None,
             source_type=PointLotSourceType.OPENING_BALANCE,
-            initial_points=10,
-            remaining_points=10,
+            initial_points=right,
+            remaining_points=right,
             earned_at=NOW,
             expires_at=None,
         )
@@ -205,10 +207,8 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
                 canonical_state,
                 source_wallet,
                 canonical_wallet,
-                historical_operation,
-                historical_transaction,
-                source_lot,
-                canonical_lot,
+                *([historical_operation, historical_transaction, source_lot] if left else []),
+                *([canonical_lot] if right else []),
                 phone_identity,
                 telegram_identity,
                 _card(source.id, "phone-source"),
@@ -217,6 +217,45 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
         )
         await session.flush()
 
+        venue_id, location_id = uuid4(), uuid4()
+        session.add(
+            Venue(
+                id=venue_id,
+                slug=venue_id.hex,
+                name="Merge venue",
+                is_active=True,
+                loyalty_points_enabled=True,
+            )
+        )
+        await session.flush()
+        session.add(
+            Location(
+                id=location_id,
+                venue_id=venue_id,
+                slug=location_id.hex,
+                name="Merge point",
+                address="Test",
+                timezone="UTC",
+                opening_hours={},
+                is_active=True,
+                sort_order=0,
+            )
+        )
+        await session.flush()
+        pending = LoyaltyOperation(
+            id=uuid4(),
+            user_id=source.id,
+            operation_type=LoyaltyOperationType.PURCHASE_ACCRUAL,
+            status=OperationStatus.PENDING,
+            idempotency_key=marker,
+            request_hash="b" * 64,
+            points_delta=17,
+            purchase_amount_minor=17000,
+            location_id=location_id,
+            occurred_at=NOW,
+        )
+        session.add(pending)
+        await session.flush()
         result = await CustomerMergeService(
             CustomerMergeRepository(session)
         ).merge_verified_phone_profile(
@@ -228,8 +267,8 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
         )
 
         assert result.merge.actor_staff_id is None
-        assert result.merge.points_transferred == 25
-        assert canonical_state.points_balance == 35
+        assert result.merge.points_transferred == left
+        assert canonical_state.points_balance == left + right
         assert canonical_state.stamp_count == 3
         assert source.status is UserStatus.MERGED
         assert source.merged_into_user_id == canonical.id
@@ -240,7 +279,68 @@ async def test_verified_phone_owner_can_merge_phone_only_profile() -> None:
             page=1,
             page_size=100,
         )
-        assert historical_operation.id in {item.id for item in history.items}
+        if left:
+            assert historical_operation.id in {item.id for item in history.items}
+        for _ in range(100 if left == 500 and right == 200 else 1):
+            replay = await CustomerMergeService(
+                CustomerMergeRepository(session)
+            ).merge_verified_phone_profile(
+                telegram_user_id=canonical.id,
+                telegram_id=telegram_id,
+                phone_profile_user_id=source.id,
+                phone_subject=phone,
+            )
+            assert replay.idempotent_replay
+            assert replay.merge.id == result.merge.id
+        assert source_wallet.balance_points == 0
+        assert canonical_wallet.balance_points == left + right
+        assert (
+            await session.scalar(
+                select(func.coalesce(func.sum(PointLot.remaining_points), 0)).where(
+                    PointLot.wallet_id == canonical_wallet.id
+                )
+            )
+            == left + right
+        )
+        assert (
+            await session.scalar(
+                select(func.count(CustomerMerge.id)).where(
+                    CustomerMerge.source_user_id == source.id
+                )
+            )
+            == 1
+        )
+        view = await IdentityRepository(session).get_card_view(canonical.id)
+        assert view is not None
+        assert view.phone_linked
+        assert view.loyalty_state.points_balance == left + right
+        reviewer = Actor(
+            verifier.id,
+            telegram_id + 1,
+            uuid4(),
+            Role.ADMIN,
+            verifier_staff.id,
+            frozenset({PermissionCode.ADMIN_USERS_MANAGE}),
+        )
+        loyalty = LoyaltyService(LoyaltyRepository(session))
+        for replayed in (False, True):
+            review = await loyalty.review_accrual(
+                reviewer, operation_id=pending.id, approve=True, idempotency_key=str(uuid4())
+            )
+            assert review.idempotent_replay is replayed
+        assert canonical_state.points_balance == left + right + 17
+        assert source_state.points_balance == 0
+        assert (
+            await LoyaltyRepository(session).accrued_points_between(
+                user_id=canonical.id, started_at=NOW, ended_at=NOW + timedelta(days=1)
+            )
+            == 17
+        )
+        assert (
+            await session.scalars(
+                select(PointTransaction.user_id).where(PointTransaction.operation_id == pending.id)
+            )
+        ).one() == canonical.id
     finally:
         await session.close()
         if outer_transaction.is_active:

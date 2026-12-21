@@ -45,7 +45,7 @@ export function getTimeGreeting(date = new Date()): string {
 }
 
 export function HomePage() {
-  const resource = useResource(coffeeApi.getHome);
+  const resource = useResource(coffeeApi.getHome, [], true);
   const [newsIndex, setNewsIndex] = useState(0);
   const [reminderError, setReminderError] = useState<Error | null>(null);
   const [reminderBusy, setReminderBusy] = useState(false);
@@ -144,8 +144,23 @@ export function HomePage() {
           </label>
         </>
       )}
-      {resource.data && (
+      {resource.data && (resource.loading || resource.error) && (
+        <p role="status">Баланс устарел. Дождитесь обновления.</p>
+      )}
+      {resource.data && !resource.loading && !resource.error && (
         <>
+          {resource.data.card.phone_linked === false && (
+            <Panel>
+              <p>
+                Получали баллы по телефону? Сейчас показан только баланс
+                Telegram. Подтвердите свой номер, чтобы подключить прежнюю
+                карту.
+              </p>
+              <Link className="button button--primary" to="/profile">
+                Подтвердить телефон
+              </Link>
+            </Panel>
+          )}
           <Panel className="hero-card">
             <div className="hero-card__copy">
               <span>Ваш баланс</span>
@@ -340,7 +355,7 @@ export function HomePage() {
 }
 
 export function CardPage() {
-  const resource = useResource(coffeeApi.getCard);
+  const resource = useResource(coffeeApi.getCard, [], true);
   return (
     <Page
       title="Мой QR"
@@ -360,7 +375,10 @@ export function CardPage() {
       {resource.error && (
         <ErrorState error={resource.error} onRetry={resource.reload} />
       )}
-      {resource.data && (
+      {resource.data && (resource.loading || resource.error) && (
+        <p role="status">Данные карты устарели. Дождитесь обновления.</p>
+      )}
+      {resource.data && !resource.error && !resource.loading && (
         <>
           <Panel
             className={`loyalty-card ${resource.data.blocked ? "loyalty-card--blocked" : ""}`}

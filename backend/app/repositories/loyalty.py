@@ -254,6 +254,17 @@ class LoyaltyRepository:
         started_at: datetime,
         ended_at: datetime,
     ) -> int:
+        # Merged purchases still consume the daily cap on their original business day.
+        lineage = select(
+            literal(user_id, type_=CustomerMerge.__table__.c.canonical_user_id.type).label(
+                "user_id"
+            )
+        ).cte("cap_profiles", recursive=True)
+        lineage = lineage.union(
+            select(CustomerMerge.source_user_id).where(
+                CustomerMerge.canonical_user_id == lineage.c.user_id
+            )
+        )
         value = await self._session.scalar(
             select(
                 func.coalesce(
@@ -261,7 +272,7 @@ class LoyaltyRepository:
                     0,
                 )
             ).where(
-                LoyaltyOperation.user_id == user_id,
+                LoyaltyOperation.user_id.in_(select(lineage.c.user_id)),
                 LoyaltyOperation.operation_type == LoyaltyOperationType.PURCHASE_ACCRUAL,
                 LoyaltyOperation.status == OperationStatus.COMMITTED,
                 LoyaltyOperation.occurred_at >= started_at,

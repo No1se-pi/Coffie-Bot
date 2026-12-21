@@ -392,10 +392,11 @@ class CustomerService:
             await self._repository.acquire_namespace_lock(
                 "customer.identity.phone", normalized_phone
             )
+            # Read the candidate, then lock user before identity, like login and merge.
             telegram_identity = await self._repository.get_identity(
                 provider=IdentityProvider.TELEGRAM,
                 subject=telegram_subject,
-                for_update=True,
+                for_update=False,
             )
             if telegram_identity is None or not telegram_identity.is_verified:
                 _forbidden("Сначала зарегистрируйтесь через Telegram")
@@ -406,6 +407,15 @@ class CustomerService:
             if user is None or user.status is not UserStatus.ACTIVE:
                 _forbidden("Профиль недоступен")
 
+            locked_identity = await self._repository.get_identity(
+                provider=IdentityProvider.TELEGRAM, subject=telegram_subject, for_update=True
+            )
+            if (
+                not locked_identity
+                or not locked_identity.is_verified
+                or locked_identity.user_id != user.id
+            ):
+                _forbidden("Войдите в Telegram заново")
             phone_identity = await self._repository.get_identity(
                 provider=IdentityProvider.PHONE,
                 subject=normalized_phone,
@@ -430,6 +440,14 @@ class CustomerService:
                 )
 
             if phone_identity is None:
+                if any(
+                    i.provider == IdentityProvider.PHONE
+                    for i in await self._repository.list_identities(user.id)
+                ):
+                    _conflict(
+                        "phone_already_linked",
+                        "Уже подключён другой номер. Обратитесь к администратору.",
+                    )
                 phone_identity = CustomerIdentity(
                     id=uuid4(),
                     user_id=user.id,

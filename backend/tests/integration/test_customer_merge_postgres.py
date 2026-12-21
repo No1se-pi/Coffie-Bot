@@ -52,6 +52,7 @@ from app.repositories.loyalty_v2 import PointLedgerRepository
 from app.security.rbac import Actor
 from app.services.customer_merges import CustomerMergeService
 from app.services.loyalty import LoyaltyService
+from app.services.point_expiry import PointExpiryService
 
 NOW = datetime(2026, 8, 24, 12, tzinfo=UTC)
 
@@ -98,7 +99,7 @@ def _card(user_id: UUID, marker: str) -> UserCard:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("left", "right"), [(25, 10), (500, 0), (500, 200), (0, 0)])
+@pytest.mark.parametrize(("left", "right"), [(25, 10), (500, 0), (500, 200), (0, 0), (37, 200)])
 async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, right: int) -> None:
     """The customer path stores a nullable staff actor and keeps history visible."""
 
@@ -256,6 +257,15 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
         )
         session.add(pending)
         await session.flush()
+        expired = 0
+        if left == 37:
+            # The expiry worker already debited this lot before the owner verified the phone.
+            worker = PointExpiryService(PointLedgerRepository(session))
+            for expected in (1, 0):
+                batch = await worker.process_batch(limit=100, now=NOW + timedelta(days=8))
+                assert batch.expired == expected
+            assert source_lot.remaining_points == 0
+            expired = left
         result = await CustomerMergeService(
             CustomerMergeRepository(session)
         ).merge_verified_phone_profile(
@@ -263,12 +273,12 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
             telegram_id=telegram_id,
             phone_profile_user_id=source.id,
             phone_subject=phone,
-            now=NOW + timedelta(minutes=1),
+            now=NOW + timedelta(days=9 if expired else 0, minutes=1),
         )
 
         assert result.merge.actor_staff_id is None
-        assert result.merge.points_transferred == left
-        assert canonical_state.points_balance == left + right
+        assert result.merge.points_transferred == left - expired
+        assert canonical_state.points_balance == left + right - expired
         assert canonical_state.stamp_count == 3
         assert source.status is UserStatus.MERGED
         assert source.merged_into_user_id == canonical.id
@@ -292,7 +302,7 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
             )
             assert replay.idempotent_replay
             assert replay.merge.id == result.merge.id
-        if left:
+        if left and not expired:
             assert await session.scalar(
                 select(PointLot.expires_at).where(
                     PointLot.wallet_id == canonical_wallet.id,
@@ -300,14 +310,14 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
                 )
             ) == NOW + timedelta(days=7)
         assert source_wallet.balance_points == 0
-        assert canonical_wallet.balance_points == left + right
+        assert canonical_wallet.balance_points == left + right - expired
         assert (
             await session.scalar(
                 select(func.coalesce(func.sum(PointLot.remaining_points), 0)).where(
                     PointLot.wallet_id == canonical_wallet.id
                 )
             )
-            == left + right
+            == left + right - expired
         )
         assert (
             await session.scalar(
@@ -320,7 +330,7 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
         view = await IdentityRepository(session).get_card_view(canonical.id)
         assert view is not None
         assert view.phone_linked
-        assert view.loyalty_state.points_balance == left + right
+        assert view.loyalty_state.points_balance == left + right - expired
         reviewer = Actor(
             verifier.id,
             telegram_id + 1,
@@ -330,12 +340,17 @@ async def test_verified_phone_owner_can_merge_phone_only_profile(left: int, righ
             frozenset({PermissionCode.ADMIN_USERS_MANAGE}),
         )
         loyalty = LoyaltyService(LoyaltyRepository(session))
-        for replayed in (False, True):
-            review = await loyalty.review_accrual(
-                reviewer, operation_id=pending.id, approve=True, idempotency_key=str(uuid4())
-            )
-            assert review.idempotent_replay is replayed
-        assert canonical_state.points_balance == left + right + 17
+        # Losing the technical log sink must not stop durable audit or settlement.
+        from unittest.mock import patch
+
+        with patch("app.core.logging.get_logger", side_effect=OSError("sink offline")) as broken:
+            for replayed in (False, True):
+                review = await loyalty.review_accrual(
+                    reviewer, operation_id=pending.id, approve=True, idempotency_key=str(uuid4())
+                )
+                assert review.idempotent_replay is replayed
+            assert broken.called
+        assert canonical_state.points_balance == left + right - expired + 17
         assert source_state.points_balance == 0
         assert (
             await LoyaltyRepository(session).accrued_points_between(

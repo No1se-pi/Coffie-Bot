@@ -122,3 +122,12 @@ def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
 
 def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:
     return cast(structlog.stdlib.BoundLogger, structlog.get_logger(name))
+
+
+def observe_event(name: str, event: str, **fields: object) -> None:
+    """Optional technical traces must never replace a response or roll back a payment."""
+    try:
+        get_logger(name).info(event, **fields)
+    except Exception:
+        # Never log the exception through the same failed sink. Audit rows are mandatory.
+        return

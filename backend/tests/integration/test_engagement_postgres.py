@@ -133,7 +133,8 @@ async def test_news_publication_scope_priority_and_expiry() -> None:
                     )
 
             news, retry = await asyncio.gather(submit(), submit())
-            assert news.id == retry.id and retry.button_url == "https://example.com/news"
+            assert news.id == retry.id
+            assert retry.button_url == "https://example.com/news"
             with pytest.raises(AppError) as conflict:
                 await submit("Different")
             assert conflict.value.code == "idempotency_conflict"

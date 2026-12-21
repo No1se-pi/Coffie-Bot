@@ -7,8 +7,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
-from structlog import get_logger
 
+from app.core.logging import observe_event
 from app.security.rbac import Actor, get_current_actor
 
 router = APIRouter(tags=["diagnostics"])
@@ -87,7 +87,8 @@ def accept(actor_id: UUID, event: Observation, now: float) -> bool:
 async def record(batch: Batch, actor: Annotated[Actor, Depends(get_current_actor)]) -> Response:
     for event in batch.events:
         if accept(actor.user_id, event, monotonic()):
-            get_logger(__name__).info(
+            observe_event(
+                __name__,
                 "client_observation",
                 service="frontend",
                 diagnostic_code=event.code,

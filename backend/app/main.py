@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.errors import install_exception_handlers
-from app.core.logging import configure_logging, get_logger
+from app.core.logging import configure_logging, get_logger, observe_event
 from app.db.session import Database, create_database
 
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -97,7 +97,8 @@ def create_app(*, settings: Settings | None = None, database: Database | None = 
         finally:
             # Only the route template is safe. Paths and queries can contain QR tokens.
             route = getattr(request.scope.get("route"), "path", "unmatched")
-            get_logger(__name__).info(
+            observe_event(
+                __name__,
                 "http_request",
                 service="backend",
                 route=route,

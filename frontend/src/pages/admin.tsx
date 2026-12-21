@@ -1,6 +1,8 @@
+import { code, observe } from "../diagnostics";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
+  ApiError,
   coffeeApi,
   createIdempotencyKey,
   MEDIA_FILE_ACCEPT,
@@ -327,11 +329,22 @@ export function AccrualReviews({
     if (!decision || busy) return;
     setBusy(true);
     try {
-      await coffeeApi.reviewAccrual(
-        decision.id,
-        decision.approve,
-        decision.key,
-      );
+      const review = () =>
+        coffeeApi.reviewAccrual(decision.id, decision.approve, decision.key);
+      try {
+        await review();
+      } catch (reason) {
+        if (
+          !(reason instanceof ApiError) ||
+          (reason.status !== 0 && reason.status < 500)
+        )
+          throw reason;
+        setMessage(
+          "Проверяем результат операции. Не проводите её повторно до завершения проверки.",
+        );
+        // Replay only the same locked decision. A different decision is a conflict.
+        await review();
+      }
       setMessage(
         decision.approve ? "Начисление подтверждено" : "Заявка отклонена",
       );
@@ -4267,7 +4280,16 @@ function PromotionEditor({
   onCancel: () => void;
   onSaved: () => Promise<void>;
 }) {
+  const [diagnostic] = useState(code);
   const venues = useResource(coffeeApi.getVenues);
+  useEffect(() => {
+    observe("promotion", "open", diagnostic);
+  }, [diagnostic]);
+  useEffect(() => {
+    if (!venues.loading)
+      observe("promotion", venues.error ? "failed" : "ready", diagnostic);
+  }, [venues.loading, venues.error, diagnostic]);
+
   const [venueId, setVenueId] = useState(promotion?.venue_id ?? "");
   const [title, setTitle] = useState(promotion?.title ?? "");
   const [text, setText] = useState(promotion?.text ?? "");
@@ -4306,6 +4328,7 @@ function PromotionEditor({
   }, [venueId, venues.data, promotion]);
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    observe("promotion", "click", diagnostic);
     if (!title.trim() || !text.trim()) {
       setError("Укажите заголовок и текст материала");
       return;
@@ -4316,6 +4339,7 @@ function PromotionEditor({
         venues.error ||
         !venues.data?.items.some((v) => v.id === venueId))
     ) {
+      observe("promotion", "invalid", diagnostic);
       setError("Выберите заведение в начале формы");
       document.getElementById("promotion-venue")?.focus();
       return;
@@ -4329,20 +4353,25 @@ function PromotionEditor({
     setSaving(true);
     setError(null);
     try {
-      await coffeeApi.savePromotion(promotion, {
-        ...(!promotion && venueId ? { venue_id: venueId } : {}),
-        title: title.trim(),
-        text: text.trim(),
-        material_type: materialType,
-        organization_wide: organizationWide,
-        pinned,
-        display_order: displayOrder,
-        button_label: buttonLabel.trim() || null,
-        button_url: buttonUrl.trim() || null,
-        image_media_id: imageMediaId,
-        starts_at: startIso,
-        ends_at: endIso,
-      });
+      await coffeeApi.savePromotion(
+        promotion,
+        {
+          ...(!promotion && venueId ? { venue_id: venueId } : {}),
+          title: title.trim(),
+          text: text.trim(),
+          material_type: materialType,
+          organization_wide: organizationWide,
+          pinned,
+          display_order: displayOrder,
+          button_label: buttonLabel.trim() || null,
+          button_url: buttonUrl.trim() || null,
+          image_media_id: imageMediaId,
+          starts_at: startIso,
+          ends_at: endIso,
+        },
+        diagnostic,
+      );
+      observe("promotion", "saved", diagnostic);
       await onSaved();
     } catch (reason) {
       setError(
@@ -4377,6 +4406,7 @@ function PromotionEditor({
                 ? "Не удалось загрузить список заведений."
                 : "Нет активных заведений. Проверьте настройки заведений."}
             </p>
+            <p>Код обращения: {diagnostic}</p>
             <Button type="button" onClick={() => void venues.reload()}>
               Повторить загрузку заведений
             </Button>
@@ -4397,6 +4427,7 @@ function PromotionEditor({
               value={venueId}
               disabled={Boolean(promotion) || venues.loading}
               onChange={(event) => {
+                observe("promotion", "selected", diagnostic);
                 setVenueId(event.target.value);
                 setError(null);
               }}
@@ -4488,6 +4519,7 @@ function PromotionEditor({
               void coffeeApi
                 .uploadAdminMedia(file, "promotion")
                 .then((media) => {
+                  observe("promotion", "uploaded", diagnostic);
                   setImageMediaId(media.id);
                   setImageUrl(media.url);
                 })
@@ -4525,7 +4557,12 @@ function PromotionEditor({
             />
           </Field>
         </div>
-        {error && <div className="inline-error">{error}</div>}
+        {error && (
+          <div className="inline-error" role="alert">
+            {/[а-яё]/i.test(error) ? error : "Не удалось сохранить материал."}{" "}
+            Код обращения: {diagnostic}
+          </div>
+        )}
         <div className="action-row">
           <Button type="button" variant="secondary" onClick={onCancel}>
             Отмена

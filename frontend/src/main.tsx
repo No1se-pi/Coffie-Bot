@@ -1,3 +1,4 @@
+import { RenderBoundary } from "./components/Diagnostics";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
@@ -8,6 +9,8 @@ initializeStoredTheme();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <RenderBoundary>
+      <App />
+    </RenderBoundary>
   </StrictMode>,
 );

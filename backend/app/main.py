@@ -61,7 +61,13 @@ def create_app(*, settings: Settings | None = None, database: Database | None = 
             allow_origins=resolved_settings.cors_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "Idempotency-Key",
+                "X-Request-ID",
+                "X-Diagnostic-Code",
+            ],
         )
 
     @application.middleware("http")
@@ -74,7 +80,15 @@ def create_app(*, settings: Settings | None = None, database: Database | None = 
         )
         request.state.request_id = request_id
         structlog.contextvars.clear_contextvars()
-        structlog.contextvars.bind_contextvars(request_id=request_id, correlation_id=request_id)
+        diagnostic = request.headers.get("X-Diagnostic-Code", "")
+        if not re.fullmatch(r"CF-[A-F0-9]{12}", diagnostic):
+            diagnostic = ""
+        structlog.contextvars.bind_contextvars(
+            request_id=request_id,
+            correlation_id=diagnostic or request_id,
+            diagnostic_code=diagnostic or None,
+            app_version=resolved_settings.app_version,
+        )
         started = perf_counter()
         code = 500
         try:

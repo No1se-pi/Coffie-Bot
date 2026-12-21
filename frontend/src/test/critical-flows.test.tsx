@@ -1788,19 +1788,23 @@ describe("critical Mini App flows", () => {
       screen.getByRole("button", { name: "Сохранить материал" }),
     );
 
-    expect(save).toHaveBeenCalledWith(promotion, {
-      title: "Летний напиток",
-      text: "Попробуйте новинку",
-      material_type: "news",
-      organization_wide: true,
-      pinned: true,
-      display_order: 0,
-      button_label: "Старая кнопка",
-      button_url: "https://example.com/old",
-      image_media_id: null,
-      starts_at: null,
-      ends_at: null,
-    });
+    expect(save).toHaveBeenCalledWith(
+      promotion,
+      {
+        title: "Летний напиток",
+        text: "Попробуйте новинку",
+        material_type: "news",
+        organization_wide: true,
+        pinned: true,
+        display_order: 0,
+        button_label: "Старая кнопка",
+        button_url: "https://example.com/old",
+        image_media_id: null,
+        starts_at: null,
+        ends_at: null,
+      },
+      expect.stringMatching(/^CF-[A-F0-9]{12}$/),
+    );
   });
 
   it("shows the promotion archive and permanently deletes with confirmation", async () => {

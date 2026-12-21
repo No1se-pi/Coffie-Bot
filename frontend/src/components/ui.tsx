@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { initials } from "../utils/format";
@@ -121,6 +122,7 @@ export function ErrorState({
   onRetry?: () => void;
   compact?: boolean;
 }) {
+  const [copy, setCopy] = useState("");
   const requestId = error instanceof ApiError ? error.requestId : undefined;
   return (
     <div
@@ -140,7 +142,25 @@ export function ErrorState({
               ? "Сеанс завершён. Войдите снова."
               : "Не удалось выполнить запрос. Попробуйте ещё раз."}
       </p>
-      {requestId && <p className="muted">Код обращения: {requestId}</p>}
+      {requestId && (
+        <>
+          <p className="muted">Код обращения: {requestId}</p>
+          <Button
+            variant="ghost"
+            type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(requestId);
+                setCopy("Скопировано");
+              } catch {
+                setCopy("Выделите код и скопируйте вручную");
+              }
+            }}
+          >
+            {copy || "Скопировать код"}
+          </Button>
+        </>
+      )}
       {onRetry && (
         <Button variant="secondary" onClick={onRetry}>
           Попробовать снова

@@ -1,3 +1,4 @@
+import { Diagnostics } from "../components/Diagnostics";
 import {
   useContext,
   useEffect,
@@ -1516,6 +1517,7 @@ export function MorePage() {
 
   return (
     <Page title="Ещё" eyebrow="Всё о кофейне">
+      <Diagnostics />
       {resource.loading && <Loader />}
       {resource.error && (
         <ErrorState error={resource.error} onRetry={resource.reload} />

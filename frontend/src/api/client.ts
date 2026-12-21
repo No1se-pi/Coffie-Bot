@@ -1,3 +1,10 @@
+import {
+  code,
+  diagnosticState,
+  installDiagnostics,
+  observe,
+  requestFlow,
+} from "../diagnostics";
 import type {
   BroadcastDraft,
   BroadcastRecord,
@@ -172,19 +179,41 @@ async function request<T>(
   if (options.idempotencyKey)
     headers.set("Idempotency-Key", options.idempotencyKey);
 
+  const diagnostic = headers.get("X-Diagnostic-Code") || code();
+  const flow = requestFlow(path);
+  if (diagnostic) headers.set("X-Diagnostic-Code", diagnostic);
+  observe(flow, "send", diagnostic);
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers,
+        signal: options.signal ?? controller.signal,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
   } catch {
+    observe(flow, "network", diagnostic);
     throw new ApiError(
       "Не удалось связаться с сервером. Проверьте подключение.",
       {
         status: 0,
         code: "network_error",
+        requestId: diagnostic,
       },
     );
   }
 
+  observe(
+    flow,
+    response.ok ? "received" : "failed",
+    diagnostic,
+    response.status,
+  );
   if (!response.ok) {
     let envelope: ErrorEnvelope = {};
     try {
@@ -200,14 +229,25 @@ async function request<T>(
       {
         status: response.status,
         code: envelope.error?.code,
-        requestId: envelope.error?.request_id,
+        requestId: diagnostic || envelope.error?.request_id,
         details: envelope.error?.details,
       },
     );
   }
 
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    const result = (await response.json()) as T;
+    diagnosticState.lastSync = new Date().toLocaleTimeString("ru-RU");
+    return result;
+  } catch {
+    observe(flow, "failed", diagnostic, response.status);
+    throw new ApiError("Не удалось прочитать ответ сервера.", {
+      status: 0,
+      code: "invalid_response",
+      requestId: diagnostic,
+    });
+  }
 }
 
 export async function requestAllPages<T>(
@@ -289,6 +329,7 @@ export const isDemoMode =
   demoConfigured === "true" ||
   (import.meta.env.DEV && demoConfigured !== "false");
 
+if (!isDemoMode && !import.meta.env.TEST) installDiagnostics(readToken);
 interface RawAuthResponse {
   access_token: string;
   expires_at: string;
@@ -1603,6 +1644,7 @@ export const coffeeApi = {
   savePromotion: (
     promotion: Promotion | null,
     payload: PromotionDraft,
+    diagnostic?: string,
   ): Promise<Promotion> =>
     isDemoMode
       ? demoApi.savePromotion(promotion, payload)
@@ -1611,6 +1653,9 @@ export const coffeeApi = {
             ? `/admin/promotions/${encodeURIComponent(promotion.id)}`
             : "/admin/promotions",
           {
+            headers: diagnostic
+              ? { "X-Diagnostic-Code": diagnostic }
+              : undefined,
             method: promotion ? "PATCH" : "POST",
             body: jsonBody({
               ...(promotion

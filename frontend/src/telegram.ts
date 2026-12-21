@@ -1,3 +1,4 @@
+import { observe } from "./diagnostics";
 declare global {
   interface Window {
     Telegram?: {
@@ -54,6 +55,7 @@ export function scanQrWithTelegram(onResult: (value: string) => void): boolean {
       },
     );
   } catch {
+    observe("app", "camera");
     return false;
   }
   return true;
@@ -76,7 +78,21 @@ export function requestTelegramContact(): Promise<TelegramContactRequestResult> 
   // Telegram sends the verified Contact to the bot; the Mini App receives only
   // the consent result and never has to trust a phone typed into the browser.
   return new Promise((resolve) => {
-    webApp.requestContact?.((shared) => resolve(shared ? "sent" : "cancelled"));
+    const timeout = setTimeout(() => {
+      observe("phone", "timeout");
+      resolve("unsupported");
+    }, 60000);
+    try {
+      webApp.requestContact?.((shared) => {
+        clearTimeout(timeout);
+        observe("phone", shared ? "contact" : "cancelled");
+        resolve(shared ? "sent" : "cancelled");
+      });
+    } catch {
+      clearTimeout(timeout);
+      observe("phone", "failed");
+      resolve("unsupported");
+    }
   });
 }
 

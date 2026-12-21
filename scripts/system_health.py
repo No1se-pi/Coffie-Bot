@@ -14,6 +14,7 @@ COMPOSE = ["docker", "compose", "--env-file", ".env", "-f", "compose.prod.yaml"]
 CHECKS = ("balances", "lots", "duplicate_entries", "duplicate_reversals",
           "duplicate_months", "staff_balances", "passes")
 FIELDS = ("timestamp", "level", "logger", "request_id", "correlation_id", "operation_id",
+          "diagnostic_code","build","stage","flow","app_version","platform","width","elapsed",
           "event", "duration_ms", "outcome", "error_code", "status")
 
 
@@ -26,7 +27,7 @@ def run(*args, data=None):
 
 
 def log_stats(lines, search):
-    errors = 0
+    errors = client_errors = frontend_errors = 0
     hits = []
     durations = []
     replays = conflicts = 0
@@ -37,7 +38,10 @@ def log_stats(lines, search):
             continue
         if not isinstance(row, dict):
             continue
+        if row.get("event")=="client_observation" and row.get("stage") in ("exception","react","chunk","network","failed"):
+            frontend_errors+=1
         if row.get("event") == "http_request":
+            client_errors+=int(str(row.get("status","")).startswith("4"))
             conflicts += int(str(row.get("error_code", "")).startswith("idempotency"))
             errors += int(str(row.get("status", "")).startswith("5"))
             if isinstance(row.get("duration_ms"), (float, int)):
@@ -48,7 +52,9 @@ def log_stats(lines, search):
         if search and search in map(str, safe.values()):
             hits.append(safe)
         replays += int(row.get("outcome") == "replay")
-    return {"http_5xx": errors, "requests": len(durations), "replays": replays,
+    durations.sort()
+    percentiles={"p%d_ms"%p:durations[(len(durations)*p-1)//100] if durations else None for p in (50,95,99)}
+    return {**percentiles,"http_4xx":client_errors,"frontend_errors":frontend_errors,"http_5xx": errors, "requests": len(durations), "replays": replays,
             "idempotency_conflicts": conflicts,
             "max_ms": max(durations, default=None), "matches": hits[-50:]}
 

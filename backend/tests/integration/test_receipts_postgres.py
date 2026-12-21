@@ -194,6 +194,10 @@ async def test_receipt_create_and_edit_are_idempotent_and_append_only(
             state="draft" if is_draft else "active",
         )
         assert receipt_id in {row.receipt.id for row in matches}
+        assert next(row for row in matches if row.receipt.id == receipt_id) == await service.get(
+            owner, receipt_id
+        )
+        assert all(not row.flags for row in await service.list(actor, limit=20))
         assert not await service.list(owner, limit=20, staff="nonexistent employee")
         assert not await service.list(owner, limit=20, venue="nonexistent cafe")
         assert not await service.list(owner, limit=20, staff="Test barista", state="cancelled")

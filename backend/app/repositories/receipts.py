@@ -171,6 +171,51 @@ class ReceiptRepository:
             )
         return list(await self._session.scalars(statement.offset(offset)))
 
+    async def page_details(
+        self, receipts: list[Receipt], *, include_flags: bool
+    ) -> tuple[
+        dict[UUID, tuple[str, str, str]],
+        dict[UUID, list[ReceiptRevision]],
+        dict[UUID, list[ReceiptRiskFlag]],
+    ]:
+        # Only hydrate the already authorised page, preserving stable detail order.
+        names: dict[UUID, tuple[str, str, str]] = {}
+        revisions: dict[UUID, list[ReceiptRevision]] = {}
+        flags: dict[UUID, list[ReceiptRiskFlag]] = {}
+        ids = [receipt.id for receipt in receipts]
+        if not ids:
+            return names, revisions, flags
+        rows = await self._session.execute(
+            select(
+                Receipt.id, User.first_name, User.last_name, Venue.name, StaffMember.display_name
+            )
+            .select_from(Receipt)
+            .join(User, User.id == Receipt.user_id)
+            .join(Venue, Venue.id == Receipt.venue_id)
+            .join(StaffMember, StaffMember.id == Receipt.created_by_staff_id)
+            .where(Receipt.id.in_(ids))
+        )
+        for key, first, last, venue, staff in rows:
+            names[key] = (
+                " ".join(part for part in (first, last) if part),
+                venue,
+                staff or "Сотрудник без имени",
+            )
+        for rev in await self._session.scalars(
+            select(ReceiptRevision)
+            .where(ReceiptRevision.receipt_id.in_(ids))
+            .order_by(ReceiptRevision.revision, ReceiptRevision.id)
+        ):
+            revisions.setdefault(rev.receipt_id, []).append(rev)
+        if include_flags:
+            for flag in await self._session.scalars(
+                select(ReceiptRiskFlag)
+                .where(ReceiptRiskFlag.receipt_id.in_(ids))
+                .order_by(ReceiptRiskFlag.created_at, ReceiptRiskFlag.id)
+            ):
+                flags.setdefault(flag.receipt_id, []).append(flag)
+        return names, revisions, flags
+
     async def get_user(self, user_id: UUID) -> User | None:
         return cast(User | None, await self._session.scalar(select(User).where(User.id == user_id)))
 

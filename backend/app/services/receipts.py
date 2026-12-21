@@ -311,18 +311,29 @@ class ReceiptService:
                 boundary_minutes=settings.business_day_boundary_minutes,
             )
         scope = None if actor.role in {Role.OWNER, Role.ADMIN} else staff_id
+        page = await self._repository.list_receipts(
+            limit=limit,
+            staff_id=scope,
+            offset=offset,
+            staff=staff.strip(),
+            venue=venue.strip(),
+            started=started,
+            ended=ended,
+            state=state,
+        )
+        names, revisions, flags = await self._repository.page_details(
+            page, include_flags=scope is None
+        )
         return [
-            await self._view(value, actor=actor)
-            for value in await self._repository.list_receipts(
-                limit=limit,
-                staff_id=scope,
-                offset=offset,
-                staff=staff.strip(),
-                venue=venue.strip(),
-                started=started,
-                ended=ended,
-                state=state,
+            ReceiptView(
+                receipt=r,
+                customer_name=names[r.id][0],
+                venue_name=names[r.id][1],
+                staff_name=names[r.id][2],
+                revisions=tuple(revisions.get(r.id, [])),
+                flags=tuple(flags.get(r.id, [])),
             )
+            for r in page
         ]
 
     async def get(self, actor: Actor, receipt_id: UUID) -> ReceiptView:

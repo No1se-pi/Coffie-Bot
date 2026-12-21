@@ -112,20 +112,31 @@ async def test_news_publication_scope_priority_and_expiry() -> None:
         async with sessions() as session:
             actor = _actor(owner_id, staff_id, Role.OWNER)
             service = AdminService(repository=AdminRepository(session))
-            news = await service.create_promotion(
-                actor=actor,
-                venue_id=first_venue,
-                title="News",
-                body="Information",
-                image_media_id=None,
-                button_label=None,
-                button_url=None,
-                starts_at=None,
-                ends_at=now + timedelta(minutes=10),
-                material_type="news",
-                organization_wide=True,
-                pinned=True,
-            )
+            key = uuid4()
+
+            async def submit(title: str = "News") -> Promotion:
+                async with sessions() as writer:
+                    return await AdminService(repository=AdminRepository(writer)).create_promotion(
+                        idempotency_key=key,
+                        actor=actor,
+                        venue_id=first_venue,
+                        title=title,
+                        body="Information",
+                        image_media_id=None,
+                        button_label="Открыть",
+                        button_url="https://example.com/news",
+                        starts_at=None,
+                        ends_at=now + timedelta(minutes=10),
+                        material_type="news",
+                        organization_wide=True,
+                        pinned=True,
+                    )
+
+            news, retry = await asyncio.gather(submit(), submit())
+            assert news.id == retry.id and retry.button_url == "https://example.com/news"
+            with pytest.raises(AppError) as conflict:
+                await submit("Different")
+            assert conflict.value.code == "idempotency_conflict"
             assert news.status is PromotionStatus.DRAFT
             assert not news.pricing_enabled
             await service.publish_promotion(actor=actor, promotion_id=news.id, now=now)

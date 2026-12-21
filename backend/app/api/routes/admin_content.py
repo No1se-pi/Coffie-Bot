@@ -331,11 +331,12 @@ async def create_promotion(
     request: Request,
     actor: ContentActor,
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    idempotency_key: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> PromotionResponse:
     values = payload.model_dump()
     values["body"] = values.pop("text")
     item = await _service(session).create_promotion(
-        actor=actor, metadata=_metadata(request), **values
+        actor=actor, idempotency_key=idempotency_key, metadata=_metadata(request), **values
     )
     return promotion_response(item)
 

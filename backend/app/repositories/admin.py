@@ -141,6 +141,15 @@ class AdminRepository:
     async def get_venue(self, venue_id: UUID) -> Venue | None:
         return await self._session.get(Venue, venue_id)
 
+    async def lock_active_venue(self, venue_id: UUID) -> Venue | None:
+        # A concurrent archive must finish before we validate availability.
+        venue: Venue | None = await self._session.scalar(
+            select(Venue)
+            .where(Venue.id == venue_id, Venue.is_active.is_(True), Venue.archived_at.is_(None))
+            .with_for_update(read=True)
+        )
+        return venue
+
     async def get_default_active_venue(self) -> Venue | None:
         """Resolve the venue used by legacy clients that do not send venue_id."""
         statement = (

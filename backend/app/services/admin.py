@@ -865,12 +865,55 @@ class AdminService:
         pinned: bool = False,
         display_order: int = 0,
         metadata: RequestMetadata = EMPTY_METADATA,
+        idempotency_key: UUID | None = None,
     ) -> Promotion:
         _validate_window(starts_at, ends_at)
         if actor.staff_member_id is None:
             _forbidden("Staff identity is required")
         async with self._repository.transaction():
-            venue = await self._resolve_venue(venue_id)
+            # Keep old clients working. New drafts reserve their receipt in this transaction.
+            key = f"promo:{actor.staff_member_id}:{idempotency_key}" if idempotency_key else None
+            digest = _admin_request_hash(
+                "promotion.created",
+                actor,
+                {
+                    "venue_id": venue_id,
+                    "title": title,
+                    "body": body,
+                    "image": image_media_id,
+                    "button_label": button_label,
+                    "button_url": button_url,
+                    "starts_at": starts_at,
+                    "ends_at": ends_at,
+                    "material_type": material_type,
+                    "organization_wide": organization_wide,
+                    "pinned": pinned,
+                    "display_order": display_order,
+                },
+            )
+            if key:
+                await self._repository.acquire_idempotency_lock("promotion-create", key)
+                previous = await self._repository.get_audit_event_by_idempotency_key(key)
+                if previous:
+                    if (
+                        previous.event_type != "promotion.created"
+                        or previous.event_metadata.get("request_hash") != digest
+                        or not previous.object_id
+                    ):
+                        _conflict(
+                            "idempotency_conflict",
+                            "Черновик уже сохранён с другими данными. Обновите список.",
+                        )
+                    existing = await self._repository.get_promotion(
+                        previous.object_id, for_update=True
+                    )
+                    if existing is None:
+                        _conflict("draft_deleted", "Сохранённый материал уже удалён.")
+                    return existing
+            resolved = await self._resolve_venue(venue_id)
+            venue = await self._repository.lock_active_venue(resolved.id)
+            if venue is None:
+                _conflict("invalid_venue", "Заведение больше недоступно. Обновите список.")
             promotion = Promotion(
                 id=uuid4(),
                 venue_id=venue.id,
@@ -895,7 +938,8 @@ class AdminService:
                 event_type="promotion.created",
                 object_type="promotion",
                 object_id=promotion.id,
-                event_metadata={"title": title, "venue_id": str(venue.id)},
+                idempotency_key=key,
+                event_metadata={"title": title, "venue_id": str(venue.id), "request_hash": digest},
                 metadata=metadata,
             )
             await self._repository.flush()
@@ -1791,7 +1835,7 @@ class AdminService:
     async def _require_venue(self, venue_id: UUID) -> Venue:
         venue = await self._repository.get_venue(venue_id)
         if venue is None or not venue.is_active or venue.archived_at is not None:
-            _conflict("invalid_venue", "Venue is unavailable")
+            _conflict("invalid_venue", "Заведение недоступно. Обновите список.")
         return venue
 
     async def _resolve_venue(self, venue_id: UUID | None) -> Venue:

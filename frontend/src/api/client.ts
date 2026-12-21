@@ -1651,6 +1651,7 @@ export const coffeeApi = {
     promotion: Promotion | null,
     payload: PromotionDraft,
     diagnostic?: string,
+    intentKey?: string,
   ): Promise<Promotion> =>
     isDemoMode
       ? demoApi.savePromotion(promotion, payload)
@@ -1659,9 +1660,10 @@ export const coffeeApi = {
             ? `/admin/promotions/${encodeURIComponent(promotion.id)}`
             : "/admin/promotions",
           {
-            headers: diagnostic
-              ? { "X-Diagnostic-Code": diagnostic }
-              : undefined,
+            headers: {
+              ...(diagnostic ? { "X-Diagnostic-Code": diagnostic } : {}),
+              ...(intentKey ? { "Idempotency-Key": intentKey } : {}),
+            },
             method: promotion ? "PATCH" : "POST",
             body: jsonBody({
               ...(promotion
@@ -1671,9 +1673,6 @@ export const coffeeApi = {
                     ),
                   )
                 : payload),
-              // Promotions are static cards. Saving also clears legacy links.
-              button_label: null,
-              button_url: null,
             }),
           },
         ),

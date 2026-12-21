@@ -1,3 +1,4 @@
+import { useFinancialIntent, checkingText } from "../hooks/useFinancialIntent";
 import { code, observe } from "../diagnostics";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -4290,6 +4291,7 @@ function PromotionEditor({
       observe("promotion", venues.error ? "failed" : "ready", diagnostic);
   }, [venues.loading, venues.error, diagnostic]);
 
+  const draft = useFinancialIntent();
   const [venueId, setVenueId] = useState(promotion?.venue_id ?? "");
   const [title, setTitle] = useState(promotion?.title ?? "");
   const [text, setText] = useState(promotion?.text ?? "");
@@ -4353,24 +4355,26 @@ function PromotionEditor({
     setSaving(true);
     setError(null);
     try {
-      await coffeeApi.savePromotion(
-        promotion,
-        {
-          ...(!promotion && venueId ? { venue_id: venueId } : {}),
-          title: title.trim(),
-          text: text.trim(),
-          material_type: materialType,
-          organization_wide: organizationWide,
-          pinned,
-          display_order: displayOrder,
-          button_label: buttonLabel.trim() || null,
-          button_url: buttonUrl.trim() || null,
-          image_media_id: imageMediaId,
-          starts_at: startIso,
-          ends_at: endIso,
-        },
-        diagnostic,
-      );
+      const payload = {
+        ...(!promotion && venueId ? { venue_id: venueId } : {}),
+        title: title.trim(),
+        text: text.trim(),
+        material_type: materialType,
+        organization_wide: organizationWide,
+        pinned,
+        display_order: displayOrder,
+        button_label: buttonLabel.trim() || null,
+        button_url: buttonUrl.trim() || null,
+        image_media_id: imageMediaId,
+        starts_at: startIso,
+        ends_at: endIso,
+      };
+      if (promotion)
+        await coffeeApi.savePromotion(promotion, payload, diagnostic);
+      else
+        await draft.run(payload, (key) =>
+          coffeeApi.savePromotion(null, payload, diagnostic, key),
+        );
       observe("promotion", "saved", diagnostic);
       await onSaved();
     } catch (reason) {
@@ -4385,6 +4389,7 @@ function PromotionEditor({
     <Panel>
       <form className="form" onSubmit={(event) => void save(event)}>
         <h2>{promotion ? "Редактировать материал" : "Новый материал"}</h2>
+        {draft.checking && <p role="status">{checkingText}</p>}
         <Field label="Тип материала">
           <select
             value={materialType}

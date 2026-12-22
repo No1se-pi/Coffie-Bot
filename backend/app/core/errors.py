@@ -95,7 +95,9 @@ def install_exception_handlers(app: FastAPI) -> None:
             code=ErrorCode.VALIDATION_ERROR,
             message="Request validation failed",
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            details=jsonable_encoder(exc.errors()),
+            details=None
+            if request.url.path.startswith("/api/v1/auth/")
+            else jsonable_encoder(exc.errors()),
         )
 
     @app.exception_handler(StarletteHTTPException)

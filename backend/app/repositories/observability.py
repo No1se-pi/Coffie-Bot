@@ -10,6 +10,39 @@ class ObservationRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
+    async def platforms(self, days: int) -> dict[str, object]:
+        rows = await self.session.execute(
+            text("""
+        SELECT coalesce(platform,'all') AS platform,
+          count(distinct coalesce(u.merged_into_user_id,e.user_id)) as users,
+          count(*) filter(where kind='login') as sessions,
+          count(*) filter(where kind='registration') as registrations,
+          count(*) filter(where kind='auth_error') as failures,
+          count(*) filter(where kind='guest') as guests,
+          count(*) filter(where kind='order') as orders,
+          count(*) filter(where kind='operation') as operations,
+          round(avg(duration) filter(where kind='load')) as mean_ms,
+          percentile_disc(0.95) within group(order by duration) filter(where kind='load') as p95_ms
+        FROM platform_events e LEFT JOIN users u ON e.user_id=u.id
+        WHERE e.created_at>=now()-make_interval(days=>:days)
+        GROUP BY GROUPING SETS ((platform),()) ORDER BY 1
+        """),
+            {"days": days},
+        )
+        errors = await self.session.execute(
+            text("""
+        SELECT platform,build,kind,count(*) AS total FROM platform_events
+        WHERE created_at>=now()-make_interval(days=>:days)
+        AND kind IN ('auth_error','network','timeout','failed','camera','react',
+                      'exception','chunk','rejected')
+        GROUP BY platform,build,kind ORDER BY total DESC LIMIT 50"""),
+            {"days": days},
+        )
+        return {
+            "items": [dict(r) for r in rows.mappings()],
+            "errors": [dict(r) for r in errors.mappings()],
+        }
+
     async def attention(self, venue: UUID | None) -> dict[str, int]:
         row = (
             (
@@ -69,3 +102,12 @@ class ObservationRepository:
             {"operation": operation},
         )
         return [dict(row) for row in rows.mappings()]
+
+
+async def store_platform(session: AsyncSession, events: list[dict[str, object]]) -> None:
+    from sqlalchemy.dialects.postgresql import insert
+
+    from app.models.access import PlatformEvent
+
+    if events:
+        await session.execute(insert(PlatformEvent).values(events).on_conflict_do_nothing())

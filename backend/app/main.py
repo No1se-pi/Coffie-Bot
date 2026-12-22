@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from time import perf_counter
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import FastAPI, Request, Response
@@ -120,6 +120,42 @@ def create_app(*, settings: Settings | None = None, database: Database | None = 
             structlog.contextvars.clear_contextvars()
         if request.url.path.startswith("/api/") and "cache-control" not in response.headers:
             response.headers["Cache-Control"] = "private, no-store"
+        if request.headers.get("X-Client-Platform"):
+            from starlette.background import BackgroundTasks
+
+            from app.services.platforms import record
+
+            samples: list[tuple[str, UUID | None, UUID | None, int | None]] = []
+            route = request.url.path
+            registration = getattr(request.state, "login_result", None)
+            if code < 300 and registration:
+                uid = registration.identity.user.id
+                samples.append(("login", uid, None, None))
+                if registration.created:
+                    samples.append(("registration", uid, None, None))
+            elif code == 401 and route == "/api/v1/me":
+                samples.append(("guest", None, None, None))
+            elif code >= 400 and route in (
+                "/api/v1/auth/password",
+                "/api/v1/auth/otp/verify",
+                "/api/v1/auth/telegram/web",
+                "/api/v1/auth/telegram",
+            ):
+                samples.append(("auth_error", None, None, None))
+            elif code < 300 and hasattr(request.state, "platform_event"):
+                samples.append(request.state.platform_event)
+            if samples:
+                tasks = BackgroundTasks()
+                if response.background:
+                    tasks.add_task(response.background)
+                tasks.add_task(
+                    record,
+                    resolved_database.session_factory,
+                    request.headers["X-Client-Platform"],
+                    request.headers.get("X-Client-Build", ""),
+                    samples,
+                )
+                response.background = tasks
         response.headers["X-Request-ID"] = request_id
         return response
 

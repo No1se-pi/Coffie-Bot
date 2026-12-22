@@ -141,6 +141,8 @@ async def confirm_purchase(
         idempotency_key=str(idempotency_key),
         metadata=_request_metadata(request),
     )
+    if not value.idempotent_replay and value.operation_status.value != "pending":
+        request.state.platform_event = ("operation", actor.user_id, value.operation_id, None)
     return operation_response(value)
 
 
@@ -183,6 +185,8 @@ async def confirm_redemption(
         idempotency_key=str(idempotency_key),
         metadata=_request_metadata(request),
     )
+    if not value.idempotent_replay and value.operation_status.value != "pending":
+        request.state.platform_event = ("operation", actor.user_id, value.operation_id, None)
     return operation_response(value)
 
 

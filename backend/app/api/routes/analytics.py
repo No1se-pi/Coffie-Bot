@@ -124,3 +124,12 @@ async def get_analytics(
     days: Annotated[int, Query(ge=7, le=90)] = 30,
 ) -> AdminAnalyticsResponse:
     return analytics_response(await _service(session).analytics(actor, days=days))
+
+
+@router.get("/analytics/platforms")
+async def platforms(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    actor: Observer,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+) -> dict[str, object]:
+    return await Observations(ObservationRepository(session), actor).platforms(days)

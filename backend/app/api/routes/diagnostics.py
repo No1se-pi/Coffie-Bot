@@ -5,7 +5,7 @@ from time import monotonic
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.logging import observe_event
@@ -89,9 +89,31 @@ def accept(actor_id: UUID, event: Observation, now: float) -> bool:
 
 
 @router.post("/diagnostics", status_code=204)
-async def record(batch: Batch, actor: Annotated[Actor, Depends(get_current_actor)]) -> Response:
+async def record(
+    request: Request,
+    tasks: BackgroundTasks,
+    batch: Batch,
+    actor: Annotated[Actor, Depends(get_current_actor)],
+) -> Response:
+    from app.services.platforms import record as collect
+
+    samples: list[tuple[str, UUID | None, UUID | None, int | None]] = []
     for event in batch.events:
         if accept(actor.user_id, event, monotonic()):
+            if event.stage in (
+                "network",
+                "timeout",
+                "failed",
+                "camera",
+                "react",
+                "exception",
+                "chunk",
+                "rejected",
+            ) or (event.stage == "ready" and event.flow == "app"):
+                kind = "load" if event.stage == "ready" else event.stage
+                samples.append(
+                    (kind, actor.user_id, None, event.elapsed if kind == "load" else None)
+                )
             observe_event(
                 __name__,
                 "client_observation",
@@ -99,4 +121,10 @@ async def record(batch: Batch, actor: Annotated[Actor, Depends(get_current_actor
                 diagnostic_code=event.code,
                 **event.model_dump(exclude={"code"}),
             )
+    if samples:
+        first = batch.events[0]
+        medium = first.platform if first.platform in ("browser", "pwa", "unknown") else "telegram"
+        tasks.add_task(
+            collect, request.app.state.database.session_factory, medium, first.build, samples
+        )
     return Response(status_code=204)

@@ -233,3 +233,28 @@ class StaffInvite(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     invited_by: Mapped[StaffMember] = relationship(foreign_keys=[invited_by_staff_id])
     used_by: Mapped[User | None] = relationship(foreign_keys=[used_by_user_id])
+
+
+class BrowserChallenge(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "browser_challenges"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    telegram_id: Mapped[int | None] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(64), index=True)
+    binding: Mapped[str] = mapped_column(String(64))
+    digest: Mapped[str] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(SmallInteger)
+    used: Mapped[bool] = mapped_column(Boolean)
+
+
+class PlatformEvent(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "platform_events"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    platform: Mapped[str] = mapped_column(String(12))
+    build: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(24))
+    user_id: Mapped[UUID | None]
+    object_id: Mapped[UUID | None] = mapped_column(unique=True)
+    duration: Mapped[int | None]

@@ -116,7 +116,7 @@ def test_browser_login_rejects_tampering_and_expiration() -> None:
 
 
 @pytest.mark.asyncio
-async def test_web_cookie_identity_and_revocation() -> None:
+async def test_web_cookie_identity_and_revocation(monkeypatch: pytest.MonkeyPatch) -> None:
     import os
     from uuid import uuid4
 
@@ -181,6 +181,78 @@ async def test_web_cookie_identity_and_revocation() -> None:
             assert (await client.get("me", headers=headers)).json()["user"]["id"] == uid
             assert (await client.post("auth/logout", headers=headers)).status_code == 204
             assert (await client.get("me", headers=headers)).status_code == 401
+            from uuid import UUID
+
+            from sqlalchemy import update
+
+            from app.api.routes import auth
+            from app.models.access import BrowserChallenge, User
+            from app.models.customers import CustomerIdentity
+            from app.models.enums import IdentityProvider
+
+            sent: list[tuple[int, str]] = []
+
+            async def capture(config: Settings, recipient: int, code: str) -> None:
+                sent.append((recipient, code))
+
+            monkeypatch.setattr(auth, "deliver_code", capture)
+            username = "web" + uuid4().hex[:12]
+            async with sessions.begin() as s:
+                await s.execute(update(User).where(User.id == UUID(uid)).values(username=username))
+                s.add(
+                    CustomerIdentity(
+                        user_id=UUID(uid),
+                        subject="+79261112233",
+                        provider=IdentityProvider.PHONE,
+                        is_verified=True,
+                    )
+                )
+
+            async def start(value: str) -> None:
+                response = await client.post(
+                    "auth/otp/request", json={"identifier": value}, headers=headers
+                )
+                assert response.status_code == 202
+                assert response.json() == {"accepted": True}
+
+            async def verify(code: str) -> httpx.Response:
+                return await client.post("auth/otp/verify", json={"code": code}, headers=headers)
+
+            await start("@missing" + username)
+            assert not sent
+            await start("@" + username.upper())
+            assert sent[0][0] == payload["id"]
+            original = client.cookies["__Host-coffie-attempt"]
+            await start("8(926)111-22-33")
+            assert len(sent) == 1
+            assert (await verify(sent[0][1])).status_code == 400
+            client.cookies.clear()
+            client.cookies.set("__Host-coffie-attempt", original, domain="test.local", path="/")
+            wrong = "000000" if sent[0][1] != "000000" else "111111"
+            for _ in range(5):
+                assert (await verify(wrong)).status_code == 400
+            assert (await verify(sent[0][1])).status_code == 400
+            async with sessions.begin() as s:
+                await s.execute(
+                    update(BrowserChallenge)
+                    .where(BrowserChallenge.user_id == UUID(uid))
+                    .values(created_at=datetime.now(UTC) - timedelta(minutes=6))
+                )
+            await start("8(926)111-22-33")
+            assert len(sent) > 1
+            cookie = client.cookies["__Host-coffie-attempt"]
+            assert (
+                await client.post(
+                    "auth/otp/verify", json={"code": "private-value"}, headers=headers
+                )
+            ).status_code == 422
+            success = await verify(sent[-1][1])
+            assert success.status_code == 200
+            assert success.json()["user"]["id"] == uid
+            assert success.json()["access_token"] == ""
+            client.cookies.clear()
+            client.cookies.set("__Host-coffie-attempt", cookie, domain="test.local", path="/")
+            assert (await verify(sent[-1][1])).status_code == 400
     finally:
         await transaction.rollback()
         await connection.close()

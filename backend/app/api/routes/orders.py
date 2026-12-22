@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
@@ -59,6 +59,7 @@ async def get_order_options(
 
 @router.post("/orders", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
 async def create_order(
+    request: Request,
     payload: OrderCreateRequest,
     actor: CurrentActor,
     session: DatabaseSession,
@@ -103,10 +104,13 @@ async def create_order(
         command,
         idempotency_key=str(idempotency_key),
     )
-    return order_response(
+    response = order_response(
         outcome.aggregate,
         idempotent_replay=outcome.idempotent_replay,
     )
+    if not outcome.idempotent_replay:
+        request.state.platform_event = ("order", actor.user_id, response.id, None)
+    return response
 
 
 @router.get("/orders", response_model=OrderListResponse)

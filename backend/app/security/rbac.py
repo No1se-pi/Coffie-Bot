@@ -111,6 +111,7 @@ async def load_actor(
     pepper: str | None,
     now: datetime | None = None,
     session_limits: dict[Role, int] | None = None,
+    sensitive: bool = False,
 ) -> Actor:
     current_time = now or datetime.now(UTC)
     token_hash = hash_session_token(raw_token, pepper=pepper)
@@ -159,6 +160,17 @@ async def load_actor(
             raise AppError(
                 code=ErrorCode.INVALID_SESSION, message="Войдите заново", status_code=401
             )
+        # Browser sessions require a recent login for high-impact administrative changes.
+        if (
+            sensitive
+            and role in (Role.ADMIN, Role.OWNER)
+            and (current_time - db_session.created_at).total_seconds() > 300
+        ):
+            raise AppError(
+                code=ErrorCode.INVALID_SESSION,
+                message="Для этого действия войдите заново.",
+                status_code=401,
+            )
         staff_id = staff.id
         overrides = {item.permission: item.allowed for item in staff.permissions}
         permissions = resolve_permissions(role, overrides)
@@ -200,6 +212,9 @@ async def get_current_actor(
         raise AppError(
             code=ErrorCode.AUTHENTICATION_REQUIRED,
             message="Authentication is required",
+            details={"dev_auth": True}
+            if request.app.state.settings.dev_auth_enabled and request.url.path == "/api/v1/me"
+            else None,
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
     settings = request.app.state.settings
@@ -212,6 +227,16 @@ async def get_current_actor(
         session,
         raw_token=credentials.credentials,
         pepper=pepper,
+        sensitive=bool(request.cookies.get("__Host-coffie"))
+        and request.method in ("POST", "PUT", "PATCH", "DELETE")
+        and request.url.path.startswith(
+            (
+                "/api/v1/admin/staff",
+                "/api/v1/admin/customer-merge",
+                "/api/v1/admin/bulk-bonus",
+                "/api/v1/admin/settings",
+            )
+        ),
         session_limits={
             role: settings.session_ttl_seconds
             if role in (Role.ADMIN, Role.OWNER)

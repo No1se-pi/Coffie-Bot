@@ -162,6 +162,9 @@ class Observations:
         self.repo = repository
         self.actor = actor
 
+    async def platforms(self, days: int) -> dict[str, object]:
+        return await self.repo.platforms(days)
+
     async def attention(self, venue: UUID | None) -> dict[str, int]:
         p = PermissionCode
         permissions = {

@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { observe } from "../diagnostics";
 import { coffeeApi, setSessionToken } from "../api/client";
 import type {
   Actor,
@@ -67,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const acceptSession = useCallback((session: AuthSession) => {
     setSessionToken(session.access_token);
     setActor(session.actor);
+    observe("app", "ready");
     setActiveRoleState(preferredRole(session));
     setError(null);
   }, []);
@@ -103,6 +105,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [acceptSession, attempt]);
 
+  useEffect(() => {
+    function expired() {
+      setSessionToken(null);
+      setActor(null);
+      setError(new Error("Войдите снова"));
+    }
+    window.addEventListener("coffie-expired", expired);
+    return () => window.removeEventListener("coffie-expired", expired);
+  }, []);
   const availableRoles = useMemo<Role[]>(
     () => (actor ? operationalRoles(actor) : ["customer"]),
     [actor],
@@ -161,6 +172,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout: async () => {
         await coffeeApi.logout();
         setActor(null);
+        try {
+          sessionStorage.removeItem("coffie.active-role");
+          for (const key of [
+            "coffie.cart.v2." + actor?.id,
+            "coffie.cart.v2",
+            "coffie.staff.active-location-id",
+            "coffie.selected-venue-id",
+          ])
+            localStorage.removeItem(key);
+        } finally {
+          location.replace("/");
+        }
       },
     }),
     [

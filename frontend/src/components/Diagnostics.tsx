@@ -25,6 +25,20 @@ export function Diagnostics() {
   const [server, set] = useState("не проверен");
   const summary = [
     "Версия " + build,
+    "Среда — " +
+      (window.Telegram?.WebApp?.initData
+        ? "Telegram"
+        : window.matchMedia?.("(display-mode: standalone)").matches
+          ? "PWA"
+          : "браузер"),
+    "Telegram SDK — " + (window.Telegram?.WebApp ? "загружен" : "не загружен"),
+    "Service worker — " +
+      (navigator.serviceWorker?.controller ? "активен" : "нет управления") +
+      ", кеш приложения отключён",
+    "API камеры — " +
+      (typeof navigator.mediaDevices?.getUserMedia === "function"
+        ? "доступен"
+        : "недоступен"),
     "Сервер — " + server,
     "Сеть — " + (navigator.onLine ? "подключена" : "нет связи"),
     "Последняя синхронизация — " + (diagnosticState.lastSync || "нет данных"),
@@ -44,7 +58,8 @@ export function Diagnostics() {
       });
       set(
         response.ok && (await response.json()).status === "ok"
-          ? "доступен"
+          ? "доступен · версия " +
+              (response.headers.get("X-App-Version") ?? "неизвестна")
           : "недоступен",
       );
     } catch {

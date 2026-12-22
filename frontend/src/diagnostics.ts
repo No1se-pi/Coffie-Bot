@@ -1,5 +1,5 @@
 // Never enqueue URLs, form values, error strings or credentials.
-export const build = "20261222.1";
+export const build = "20261222.2";
 type Flow =
   | "app"
   | "promotion"
@@ -121,7 +121,11 @@ export function observe(flow: Flow, stage: Stage, id = code(), status = 0) {
   if (!sendToken) return;
   const tg = window.Telegram?.WebApp as
     { platform?: string; version?: string } | undefined;
-  const platform = tg?.platform ?? "unknown";
+  const platform =
+    tg?.platform ??
+    (window.matchMedia?.("(display-mode: standalone)").matches
+      ? "pwa"
+      : "browser");
   const api = tg?.version ?? "";
   const elapsed = Math.min(86400000, Math.floor(performance.now()));
   queue.push({
@@ -136,7 +140,9 @@ export function observe(flow: Flow, stage: Stage, id = code(), status = 0) {
       width: Math.min(innerWidth, 10000),
       visible: document.visibilityState === "visible",
       online: navigator.onLine,
-      platform: /^(ios|android|web|tdesktop|macos|weba|webk)$/.test(platform)
+      platform: /^(ios|android|web|tdesktop|macos|weba|webk|pwa|browser)$/.test(
+        platform,
+      )
         ? platform
         : "unknown",
       api: /^\d{1,2}\.\d{1,2}$/.test(api) ? api : "unknown",
@@ -167,7 +173,9 @@ async function flush() {
     const r = await fetch(base + "/diagnostics", {
       method: "POST",
       headers: {
-        Authorization: "Bearer " + token,
+        ...(token === "cookie"
+          ? { "X-Coffie-Web": "1" }
+          : { Authorization: "Bearer " + token }),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ events: batch.map((r) => r.event) }),

@@ -1,3 +1,4 @@
+import { WebScanner } from "../components/WebScanner";
 import { acknowledgeOperation } from "../api/client";
 import { displayed, renderingResult } from "../diagnostics";
 import { useFinancialIntent, checkingText } from "../hooks/useFinancialIntent";
@@ -10,7 +11,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   coffeeApi,
   createIdempotencyKey,
@@ -202,6 +203,29 @@ export function StaffHomePage() {
   const resource = useResource(coffeeApi.getRecentOperations);
   return (
     <Page title="Рабочий экран" eyebrow="Быстрая операция">
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(2,minmax(0,1fr))",
+          gap: 10,
+        }}
+      >
+        {[
+          ["Начислить баллы", "scan?task=earn"],
+          ["Списать баллы", "scan?task=spend"],
+          ["Найти клиента", "scan"],
+          ["История чеков", "receipts"],
+        ].map(([label, path]) => (
+          <Link
+            className="button button--primary"
+            style={{ minHeight: 54 }}
+            key={path}
+            to={"/staff/" + path}
+          >
+            {label}
+          </Link>
+        ))}
+      </div>
       <Panel className="scanner-callout">
         <div className="scanner-callout__icon" aria-hidden="true">
           ▦
@@ -262,6 +286,7 @@ export function StaffHomePage() {
 }
 
 export function ScannerPage() {
+  const [params] = useSearchParams();
   const navigate = useNavigate();
   const { setClient, selectedLocation } = useStaffWorkspace();
   const [shortCode, setShortCode] = useState("");
@@ -293,7 +318,9 @@ export function ScannerPage() {
     try {
       const found = await coffeeApi.lookupStaffClient(payload);
       setClient(found);
-      navigate(`/staff/client/${encodeURIComponent(found.user_id)}`);
+      navigate(
+        `/staff/client/${encodeURIComponent(found.user_id)}${params.get("task") === "spend" ? "?task=spend" : ""}`,
+      );
     } catch (reason) {
       setError(
         reason instanceof Error ? reason : new Error("Не удалось найти карту"),
@@ -303,51 +330,45 @@ export function ScannerPage() {
     }
   };
 
-  const startScanner = () => {
+  const handleScan = (value: string) => {
     setCameraMessage(null);
-    setError(null);
-    const started = scanQrWithTelegram((value) => {
-      if (value.startsWith("coffee-pass:v1:")) {
-        setLoading(true);
-        void coffeeApi
-          .lookupStaffPass(value)
-          .then((found) => setSubscription(found))
-          .catch((reason: unknown) =>
-            setError(
-              reason instanceof Error
-                ? reason
-                : new Error("Абонемент не найден"),
-            ),
-          )
-          .finally(() => setLoading(false));
-        return;
-      }
-      if (value.startsWith("coffee-reward:v1:")) {
-        setLoading(true);
-        void coffeeApi
-          .lookupStaffReward(value)
-          .then((found) => {
-            setReward(found);
-            setRewardRedeemed(false);
-          })
-          .catch((reason: unknown) =>
-            setError(
-              reason instanceof Error
-                ? reason
-                : new Error("Награда не найдена"),
-            ),
-          )
-          .finally(() => setLoading(false));
-        return;
-      }
-      void lookup({ qr_token: value });
-    });
-    if (!started) {
-      setCameraMessage(
-        "Сканер Telegram недоступен в этом окружении. Введите короткий код вручную.",
-      );
-      codeInput.current?.focus();
+    if (value.startsWith("coffee-pass:v1:")) {
+      setLoading(true);
+      void coffeeApi
+        .lookupStaffPass(value)
+        .then((found) => setSubscription(found))
+        .catch((reason: unknown) =>
+          setError(
+            reason instanceof Error ? reason : new Error("Абонемент не найден"),
+          ),
+        )
+        .finally(() => setLoading(false));
+      return;
     }
+    if (value.startsWith("coffee-reward:v1:")) {
+      setLoading(true);
+      void coffeeApi
+        .lookupStaffReward(value)
+        .then((found) => {
+          setReward(found);
+          setRewardRedeemed(false);
+        })
+        .catch((reason: unknown) =>
+          setError(
+            reason instanceof Error ? reason : new Error("Награда не найдена"),
+          ),
+        )
+        .finally(() => setLoading(false));
+      return;
+    }
+    void lookup({ qr_token: value });
+  };
+  const startScanner = () => {
+    setError(null);
+    if (!scanQrWithTelegram(handleScan))
+      setCameraMessage(
+        "Сканер Telegram недоступен. Используйте камеру браузера, фото или короткий код.",
+      );
   };
 
   const submitCode = (event: FormEvent) => {
@@ -399,7 +420,9 @@ export function ScannerPage() {
       );
       const found = await coffeeApi.lookupStaffClient({ phone: value });
       setClient(found);
-      navigate(`/staff/client/${encodeURIComponent(found.user_id)}`);
+      navigate(
+        `/staff/client/${encodeURIComponent(found.user_id)}${params.get("task") === "spend" ? "?task=spend" : ""}`,
+      );
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -484,11 +507,17 @@ export function ScannerPage() {
         <h2>Наведите камеру на QR-код</h2>
         <p>Сканер распознает карту клиента, награду или абонемент.</p>
         <Button onClick={startScanner} disabled={loading}>
-          Открыть сканер Telegram
+          {window.Telegram?.WebApp || !navigator.mediaDevices
+            ? "Открыть сканер Telegram"
+            : "Сканировать QR"}
         </Button>
         {cameraMessage && (
           <div className="inline-warning" role="status">
             {cameraMessage}
+            <WebScanner
+              onRead={handleScan}
+              close={() => setCameraMessage(null)}
+            />
           </div>
         )}
       </Panel>
@@ -805,6 +834,7 @@ export function SubscriptionRedemptionDialog({
 }
 
 export function ClientPreviewPage() {
+  const [params] = useSearchParams();
   const navigate = useNavigate();
   const { client, setClient, selectedLocation } = useStaffWorkspace();
   if (!client)
@@ -871,7 +901,7 @@ export function ClientPreviewPage() {
         <ErrorState
           error={new Error("Операции с заблокированной картой недоступны")}
         />
-      ) : (
+      ) : params.get("task") === "spend" ? null : (
         <AccrualPanel
           client={client}
           location={selectedLocation}
@@ -898,6 +928,7 @@ export function ClientPreviewPage() {
         />
       </div>
       <QuickOperationsPanel
+        spend={params.get("task") === "spend"}
         client={client}
         location={selectedLocation}
         onCompleted={() => void refreshClient()}
@@ -929,6 +960,7 @@ export function ClientPreviewPage() {
 }
 
 export function QuickOperationsPanel({
+  spend = false,
   client,
   location,
   onCompleted,
@@ -936,8 +968,11 @@ export function QuickOperationsPanel({
   client: StaffClient;
   location: ContactLocation | null;
   onCompleted: (operation: OperationResult) => void;
+  spend?: boolean;
 }) {
-  const [mode, setMode] = useState<"redemption" | "rewards" | null>(null);
+  const [mode, setMode] = useState<"redemption" | "rewards" | null>(
+    spend ? "redemption" : null,
+  );
   const [amount, setAmount] = useState("");
   const [points, setPoints] = useState("");
   const [redemption, setRedemption] = useState<RedemptionPreview | null>(null);
@@ -1312,7 +1347,18 @@ export function AccrualPanel({
               ? "Отправлено на подтверждение"
               : "Покупка засчитана"}
           </h3>
-          <strong>+{result.delta_points} баллов</strong>
+          <p>
+            {client.display_name} ·{" "}
+            {preview && formatMoney(preview.purchase_amount_minor)}
+          </p>
+          {result.status === "pending" ? (
+            <p>
+              Заявка отправлена администратору. Баллы поступят после
+              подтверждения.
+            </p>
+          ) : (
+            <strong>Баллы начислены · +{result.delta_points} баллов</strong>
+          )}
           {result.status === "pending" ? (
             <p>Баллы, штампы и посещение не изменятся до одобрения.</p>
           ) : (
@@ -1334,7 +1380,7 @@ export function AccrualPanel({
             variant="secondary"
             onClick={() => (onNewPurchase ? onNewPurchase() : reset())}
           >
-            Новая покупка
+            {onNewPurchase ? "Следующий клиент" : "Новая покупка"}
           </Button>
         </div>
       ) : preview ? (

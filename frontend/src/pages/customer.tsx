@@ -22,7 +22,8 @@ import type {
 import { AuthContext } from "../auth/AuthContext";
 import { useResource } from "../hooks/useResource";
 import { formatDate, formatDateTime, formatMoney } from "../utils/format";
-import { useVenueSelection } from "../components/VenueSelector";
+import { Install } from "../install";
+import { VenueSelector, useVenueSelection } from "../components/VenueSelector";
 import { useCart } from "../components/CartContext";
 import { MySubscriptionsSection } from "./engagement";
 import {
@@ -746,7 +747,7 @@ export function VenueDetailPage() {
   );
 }
 
-export function MenuPage() {
+export function MenuPage({ guest = false }: { guest?: boolean } = {}) {
   const auth = useContext(AuthContext);
   const actor = auth?.actor;
   const employee = actor && ["staff", "admin", "owner"].includes(actor.role);
@@ -772,7 +773,13 @@ export function MenuPage() {
     [venueSelection.selectedVenueId],
   );
   const cart = useCart();
-  const passProducts = useResource(coffeeApi.getSubscriptionProducts);
+  const passProducts = useResource(
+    () =>
+      guest
+        ? Promise.resolve({ items: [] })
+        : coffeeApi.getSubscriptionProducts(),
+    [guest],
+  );
   const [category, setCategory] = useState<string>("");
   const [configuring, setConfiguring] = useState<MenuItem | null>(null);
   const [selectedModifiers, setSelectedModifiers] = useState<
@@ -959,7 +966,14 @@ export function MenuPage() {
       {employee && benefits.error && (
         <ErrorState error={benefits.error} onRetry={benefits.reload} compact />
       )}
-      {venues.data && venues.data.items.length > 0 && (
+      {guest && venues.data && (
+        <VenueSelector
+          venues={venues.data.items}
+          selectedVenueId={venueSelection.selectedVenueId}
+          onSelect={venueSelection.selectVenue}
+        />
+      )}
+      {!guest && venues.data && venues.data.items.length > 0 && (
         <Link className="current-venue" to="/restaurants">
           <span aria-hidden="true">⌖</span>
           <span>
@@ -1130,7 +1144,7 @@ export function MenuPage() {
                           Позиция вне программы сотрудников
                         </small>
                       ))}
-                    {item.points_price && (
+                    {!guest && item.points_price && (
                       <Button
                         className="menu-card__points-button"
                         variant="secondary"
@@ -1157,7 +1171,15 @@ export function MenuPage() {
             Итоговая цена, модификаторы и скидки проверяются сервером при
             оформлении.
           </p>
-          {cart.count > 0 && (
+          {guest && cart.count > 0 && (
+            <button
+              className="button button--primary order-wide-action"
+              onClick={() => document.getElementById("signin")?.focus()}
+            >
+              Корзина · {cart.count} — войти для заказа
+            </button>
+          )}
+          {!guest && cart.count > 0 && (
             <Link
               className="button button--primary order-wide-action"
               to="/cart"
@@ -1526,6 +1548,7 @@ export function MorePage() {
 
   return (
     <Page title="Ещё" eyebrow="Всё о кофейне">
+      <Install />
       <Diagnostics />
       {resource.loading && <Loader />}
       {resource.error && (

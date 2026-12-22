@@ -109,14 +109,106 @@ function effectiveNavRole(
   return role;
 }
 
+import { MenuPage } from "../pages/customer";
+import { coffeeApi } from "../api/client";
+import { useResource } from "../hooks/useResource";
+import { getTelegramInitData } from "../telegram";
+import { Install } from "../install";
+function PublicShop() {
+  const auth = useAuth();
+  const [login, show] = useState(false);
+  const info = useResource(coffeeApi.getContacts);
+  const offers = useResource(coffeeApi.promotions);
+  return (
+    <main style={{ maxWidth: 720, margin: "auto", padding: "18px 16px 100px" }}>
+      <h1>{info.data?.coffee_shop_name ?? "Меню"}</h1>
+      <p>
+        Выбирайте товары без регистрации. Для заказа, начисления и списания
+        баллов войдите в свой профиль.
+      </p>
+      <button
+        id="signin"
+        className="button button--primary"
+        onClick={() => show(!login)}
+      >
+        Войти через Telegram
+      </button>
+      {login && <TelegramLogin onLogin={auth.loginWithTelegram} />}
+      <Install />
+      <details>
+        <summary>Адреса и часы работы</summary>
+        {info.data?.locations.map((l) => (
+          <p key={l.id}>
+            <strong>{l.name}</strong> · {l.address}
+            <br />
+            {l.hours} {l.phone}
+          </p>
+        ))}
+        {info.data?.support_contact}
+        {info.error && <ErrorState error={info.error} onRetry={info.reload} />}
+      </details>
+      <details>
+        <summary>Акции</summary>
+        {offers.data?.items.map((o) => (
+          <p key={o.id}>
+            <strong>{o.title}</strong>
+            <br />
+            {o.text}
+          </p>
+        ))}
+        {offers.error && (
+          <ErrorState error={offers.error} onRetry={offers.reload} />
+        )}
+      </details>
+      <MenuPage guest />
+    </main>
+  );
+}
+function SessionButtons() {
+  const auth = useAuth();
+  const [status, set] = useState("");
+  if (auth.isDemo || getTelegramInitData()) return null;
+  return (
+    <>
+      <button
+        className="button"
+        onClick={() =>
+          void auth
+            .logout()
+            .catch(() => set("Выход не выполнен. Проверьте соединение."))
+        }
+      >
+        Выйти
+      </button>
+      <button
+        className="button"
+        onClick={() =>
+          void coffeeApi
+            .logoutOthers()
+            .then(() => set("Другие сеансы завершены"))
+            .catch(() => set("Не удалось завершить сеансы"))
+        }
+      >
+        Выйти на других устройствах
+      </button>
+      <span role="status">{status}</span>
+    </>
+  );
+}
 export function AuthGate() {
   const auth = useAuth();
   if (auth.loading)
     return (
       <div className="bootstrap">
-        <Loader label="Проверяем вход через Telegram…" />
+        <Loader label="Проверяем вход…" />
       </div>
     );
+  if (
+    auth.error &&
+    !getTelegramInitData() &&
+    !location.pathname.startsWith("/admin")
+  )
+    return <PublicShop />;
   if (auth.error)
     return (
       <div className="bootstrap">
@@ -332,6 +424,7 @@ function AppShell() {
             </Fragment>
           ))}
         </nav>
+        <SessionButtons />
       </aside>
       {navRole === "customer" && (
         <nav className="bottom-nav" aria-label="Быстрая навигация">

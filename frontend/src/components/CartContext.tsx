@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AuthContext } from "../auth/AuthContext";
 import { createIdempotencyKey } from "../api/client";
 import type { CartLineDraft, MenuItem } from "../api/types";
 
@@ -37,11 +38,9 @@ interface CartValue {
 
 const CartContext = createContext<CartValue | null>(null);
 
-function readCart(): CartItem[] {
+function readCart(key: string): CartItem[] {
   try {
-    const parsed = JSON.parse(
-      localStorage.getItem(STORAGE_KEY) ?? "[]",
-    ) as unknown;
+    const parsed = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
     return Array.isArray(parsed) ? (parsed as CartItem[]) : [];
   } catch {
     return [];
@@ -49,14 +48,35 @@ function readCart(): CartItem[] {
 }
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>(readCart);
+  const auth = useContext(AuthContext);
+  const key = STORAGE_KEY + "." + (auth?.actor?.id ?? "guest");
+  return (
+    <ScopedCart key={key} storage={key} signedIn={!!auth?.actor}>
+      {children}
+    </ScopedCart>
+  );
+}
+function ScopedCart({
+  children,
+  storage,
+  signedIn,
+}: {
+  children: ReactNode;
+  storage: string;
+  signedIn: boolean;
+}) {
+  const [items, setItems] = useState<CartItem[]>(() => [
+    ...readCart(storage),
+    ...(signedIn ? readCart(STORAGE_KEY + ".guest") : []),
+  ]);
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+      localStorage.setItem(storage, JSON.stringify(items));
+      if (signedIn) localStorage.removeItem(STORAGE_KEY + ".guest");
     } catch {
       // Embedded WebViews can disable storage; the current cart still works in memory.
     }
-  }, [items]);
+  }, [items, storage, signedIn]);
   const value = useMemo<CartValue>(
     () => ({
       items,

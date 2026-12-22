@@ -1,0 +1,23 @@
+{
+  "name": "Coffie Bot",
+  "short_name": "Coffie",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#6f4e37",
+  "background_color": "#f6efe7",
+  "icons": [
+    {
+      "src": "/coffee-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/coffee-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

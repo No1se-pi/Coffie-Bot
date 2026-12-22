@@ -78,9 +78,9 @@ export function TelegramLogin({
       {error && <ErrorState error={error} compact />}
       <a
         className="button button--primary telegram-login__fallback"
-        href={`https://t.me/${telegramBotUsername}?startapp=admin`}
+        href={`https://t.me/${telegramBotUsername}?startapp`}
       >
-        Открыть админку в Telegram
+        Открыть в Telegram
       </a>
     </>
   );

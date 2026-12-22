@@ -159,7 +159,7 @@ function readToken(): string | null {
 }
 
 export function setSessionToken(token: string | null): void {
-  if (!token) currentActor = "";
+  if (token === null) currentActor = "";
   inMemoryToken = token;
   try {
     if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
@@ -264,6 +264,8 @@ async function sendRequest<T>(
     headers.set("Content-Type", "application/json");
   const token = readToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  else if (path !== "/auth/telegram") headers.set("X-Coffie-Web", "1");
+  if (!token && currentActor) headers.set("X-Coffie-Actor", currentActor);
   if (options.idempotencyKey)
     headers.set("Idempotency-Key", options.idempotencyKey);
 
@@ -309,6 +311,8 @@ async function sendRequest<T>(
     response.status,
   );
   if (!response.ok) {
+    if (!token && currentActor && response.status === 401)
+      window.dispatchEvent(new Event("coffie-expired"));
     let envelope: ErrorEnvelope = {};
     try {
       envelope = (await response.json()) as ErrorEnvelope;
@@ -425,7 +429,8 @@ export const isDemoMode =
   demoConfigured === "true" ||
   (import.meta.env.DEV && demoConfigured !== "false");
 
-if (!isDemoMode && !import.meta.env.TEST) installDiagnostics(readToken);
+if (!isDemoMode && !import.meta.env.TEST)
+  installDiagnostics(() => readToken() ?? (currentActor ? "cookie" : null));
 interface RawAuthResponse {
   access_token: string;
   expires_at: string;
@@ -473,6 +478,15 @@ function normalizeCustomerWallets(
 
 async function bootstrapAuth(initData: string): Promise<AuthSession> {
   if (isDemoMode) return demoApi.bootstrapAuth();
+  if (!initData) {
+    setSessionToken(null);
+    try {
+      const me = await request<Pick<RawAuthResponse, "user" | "staff">>("/me");
+      return normalizeAuth({ ...me, access_token: "", expires_at: "" });
+    } catch (error) {
+      if (!["localhost", "127.0.0.1"].includes(location.hostname)) throw error;
+    }
+  }
   const raw = await request<RawAuthResponse>("/auth/telegram", {
     method: "POST",
     body: jsonBody({ init_data: initData }),
@@ -804,6 +818,8 @@ export const coffeeApi = {
   bootstrapAuth,
   telegramWebLogin,
   passwordLogin,
+  promotions: () => request<ListResponse<Promotion>>("/promotions"),
+  logoutOthers: () => request<void>("/auth/logout-others", { method: "POST" }),
   async logout(): Promise<void> {
     if (!isDemoMode) await request<void>("/auth/logout", { method: "POST" });
     setSessionToken(null);
@@ -980,7 +996,9 @@ export const coffeeApi = {
     const response = await fetch(
       `${API_BASE}/staff/receipts/media/${encodeURIComponent(mediaId)}`,
       {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: token
+          ? { Authorization: `Bearer ${token}` }
+          : { "X-Coffie-Web": "1", "X-Coffie-Actor": currentActor },
         cache: "no-store",
       },
     );

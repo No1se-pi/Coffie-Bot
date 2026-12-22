@@ -627,7 +627,7 @@ describe("critical Mini App flows", () => {
       },
       expect.any(String),
     );
-    await user.click(screen.getByRole("button", { name: "Новая покупка" }));
+    await user.click(screen.getByRole("button", { name: "Следующий клиент" }));
     expect(newPurchase).toHaveBeenCalledOnce();
   });
 

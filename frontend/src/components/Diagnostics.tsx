@@ -1,3 +1,4 @@
+import { environment } from "../platform";
 import { Component, useState, type ReactNode } from "react";
 import { base, build, diagnosticState, renderFailure } from "../diagnostics";
 import { Button } from "./ui";
@@ -26,9 +27,9 @@ export function Diagnostics() {
   const summary = [
     "Версия " + build,
     "Среда — " +
-      (window.Telegram?.WebApp?.initData
+      (environment() === "telegram"
         ? "Telegram"
-        : window.matchMedia?.("(display-mode: standalone)").matches
+        : environment() === "pwa"
           ? "PWA"
           : "браузер"),
     "Telegram SDK — " + (window.Telegram?.WebApp ? "загружен" : "не загружен"),

@@ -1,4 +1,5 @@
 // Never enqueue URLs, form values, error strings or credentials.
+import { environment } from "./platform";
 export const build = "20261222.2";
 type Flow =
   | "app"
@@ -121,11 +122,8 @@ export function observe(flow: Flow, stage: Stage, id = code(), status = 0) {
   if (!sendToken) return;
   const tg = window.Telegram?.WebApp as
     { platform?: string; version?: string } | undefined;
-  const platform =
-    tg?.platform ??
-    (window.matchMedia?.("(display-mode: standalone)").matches
-      ? "pwa"
-      : "browser");
+  const medium = environment();
+  const platform = medium === "telegram" ? (tg?.platform ?? "unknown") : medium;
   const api = tg?.version ?? "";
   const elapsed = Math.min(86400000, Math.floor(performance.now()));
   queue.push({

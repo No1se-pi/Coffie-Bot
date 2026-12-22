@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
+import { environment } from "./platform";
 type Prompt = Event & { prompt: () => Promise<void> };
 let deferred: Prompt | null = null;
 window.addEventListener("beforeinstallprompt", (event) => {
-  if (window.Telegram?.WebApp) return;
+  if (environment() !== "browser") return;
   event.preventDefault();
   deferred = event as Prompt;
   window.dispatchEvent(new Event("install-ready"));
@@ -14,12 +15,7 @@ export function Install() {
     window.addEventListener("install-ready", update);
     return () => window.removeEventListener("install-ready", update);
   }, []);
-  if (
-    window.Telegram?.WebApp ||
-    window.matchMedia?.("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone
-  )
-    return null;
+  if (environment() !== "browser") return null;
   if (prompt)
     return (
       <button

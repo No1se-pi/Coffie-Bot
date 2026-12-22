@@ -5,6 +5,7 @@ import App from "./App";
 import { initializeStoredTheme } from "./theme";
 import "./styles.css";
 
+import { launchData } from "./platform";
 initializeStoredTheme();
 
 function boot() {
@@ -17,7 +18,7 @@ function boot() {
   );
 }
 // Only Telegram launch parameters justify loading the external SDK.
-if (/(?:^#|&)tgWebAppData=/.test(location.hash) && !window.Telegram?.WebApp) {
+if (launchData() && !window.Telegram?.WebApp) {
   const sdk = document.createElement("script");
   sdk.src = "https://telegram.org/js/telegram-web-app.js?63";
   let started = false;

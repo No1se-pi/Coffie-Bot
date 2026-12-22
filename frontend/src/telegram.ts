@@ -1,3 +1,4 @@
+import { launchData } from "./platform";
 import { observe } from "./diagnostics";
 declare global {
   interface Window {
@@ -36,7 +37,7 @@ export function initializeTelegram(): () => void {
 }
 
 export function getTelegramInitData(): string {
-  return window.Telegram?.WebApp?.initData ?? "";
+  return window.Telegram?.WebApp?.initData || launchData();
 }
 
 export function scanQrWithTelegram(onResult: (value: string) => void): boolean {

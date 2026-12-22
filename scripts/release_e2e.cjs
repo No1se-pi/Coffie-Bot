@@ -123,20 +123,8 @@ async function main() {
       "/app/configs/demo.json",
     ]);
     sql("UPDATE staff_members SET role='owner'");
-    docker([
-      "run",
-      "--rm",
-      "-d",
-      "--name",
-      api,
-      ...env,
-      "--network-alias",
-      "backend",
-      backend,
-    ]);
-    const [staff, guest, uid, lid, vid, short] = JSON.parse(
-      docker(["exec", "-i", api, "python", "-"], fixture).split("\n").at(-1),
-    );
+    // Exercise anonymous requests on a real API with development login off.
+    // Playwright routing cannot reliably intercept requests controlled by a worker.
     docker([
       "run",
       "--rm",
@@ -150,6 +138,28 @@ async function main() {
     docker(["network", "connect", name, web]);
     const url = "http://" + docker(["port", web, "80/tcp"]);
     const path = url + "/api/v1/";
+    const testToken = "123456789:" + randomUUID();
+    const startApi = (dev) =>
+      docker([
+        "run",
+        "--rm",
+        "-d",
+        "--name",
+        api,
+        ...env,
+        "-e",
+        "DEV_AUTH_ENABLED=" + dev,
+        "-e",
+        "CORS_ORIGINS=" + JSON.stringify([url]),
+        ...(!dev ? ["-e", "BOT_TOKEN=" + testToken] : []),
+        "--network-alias",
+        "backend",
+        backend,
+      ]);
+    startApi(!process.env.WEB_QA);
+    const [staff, guest, uid, lid, vid, short] = JSON.parse(
+      docker(["exec", "-i", api, "python", "-"], fixture).split("\n").at(-1),
+    );
     await wait(async () => (await fetch(path + "health/live")).ok);
     browser = await chromium.launch({ channel: "chrome" });
     if (process.env.WEB_QA) {
@@ -162,7 +172,7 @@ async function main() {
           type === "chromium" ? browser : await engines[type].launch();
         try {
           const page = await engine.newPage({
-            serviceWorkers: type === "chromium" ? "allow" : "block",
+            serviceWorkers: "allow",
             viewport: { width: 390, height: 844 },
           });
           page.setDefaultTimeout(9000);
@@ -174,10 +184,6 @@ async function main() {
             external.push(r.request().url());
             return r.abort();
           });
-          // Suppress local DEV_AUTH, as on a production domain.
-          await page.route("**/api/v1/auth/telegram", (r) =>
-            r.fulfill({ status: 401, json: {} }),
-          );
           await page.goto(url);
           await page.getByText("В корзину", { exact: true }).first().waitFor();
           assert.equal(
@@ -207,11 +213,136 @@ async function main() {
               throw e;
             });
           await page.screenshot({ path: folder + "/" + type + "-login.png" });
+          await page.evaluate(async () => {
+            await Promise.race([
+              navigator.serviceWorker.ready,
+              new Promise((_, reject) =>
+                setTimeout(() => reject(new Error("worker not ready")), 9000),
+              ),
+            ]);
+          });
+          await page.reload();
+          await page
+            .getByText("Вход через Telegram", { exact: true })
+            .waitFor();
+          assert.equal(
+            await page.evaluate(() => !!navigator.serviceWorker.controller),
+            true,
+          );
           if (type === "chromium") {
             await page.evaluate(() =>
               navigator.serviceWorker.ready.then(() => true),
             );
             await page.reload();
+            // Exercise the real verifier and secure cookie on loopback. No Telegram traffic.
+            const { createHash, createHmac } = require("node:crypto");
+            async function signIn(id, first_name) {
+              const data = {
+                auth_date: Math.floor(Date.now() / 1000),
+                first_name,
+                id,
+              };
+              const body = Object.entries(data)
+                .map(([k, v]) => k + "=" + v)
+                .join("\n");
+              const hash = createHmac(
+                "sha256",
+                createHash("sha256").update(testToken).digest(),
+              )
+                .update(body)
+                .digest("hex");
+              const result = await page.evaluate(
+                async (payload) => {
+                  const response = await fetch("/api/v1/auth/telegram/web", {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      "X-Coffie-Web": "1",
+                    },
+                    body: JSON.stringify(payload),
+                  });
+                  return [
+                    response.status,
+                    (await response.json()).access_token === "",
+                  ];
+                },
+                { ...data, hash },
+              );
+              assert.deepEqual(result, [200, true]);
+              await page.goto(url + "/profile");
+              await page
+                .locator(".profile-card h2")
+                .filter({ hasText: first_name })
+                .waitFor();
+              assert.equal(
+                await page.evaluate(
+                  () =>
+                    document.cookie.includes("__Host-coffie") ||
+                    !!sessionStorage.getItem("coffie.session"),
+                ),
+                false,
+              );
+            }
+            await signIn(1000000000003, "Test3");
+            await page.reload();
+            await page
+              .locator(".profile-card h2")
+              .filter({ hasText: "Test3" })
+              .waitFor();
+            const toggle = page.getByRole("button", {
+              name: "Открыть меню",
+              exact: true,
+            });
+            if (await toggle.isVisible()) await toggle.click();
+            await page
+              .getByRole("button", { name: "Выйти", exact: true })
+              .click();
+            await page
+              .getByText("Войти через Telegram", { exact: true })
+              .waitFor();
+            assert.equal(
+              (await page.context().cookies()).some(
+                (c) => c.name === "__Host-coffie",
+              ),
+              false,
+            );
+            await signIn(1000000000004, "Test4");
+            assert.equal(
+              await page.getByText("Test3", { exact: true }).count(),
+              0,
+            );
+            console.log("Cookie restore, logout and account switch PASS");
+            // The SDK is blocked. A signed Mini App launch still has its own identity.
+            const launch = {
+              auth_date: String(Math.floor(Date.now() / 1000)),
+              user: JSON.stringify({ id: 1000000000003, first_name: "Test3" }),
+            };
+            const secret = createHmac("sha256", "WebAppData")
+              .update(testToken)
+              .digest();
+            const check = Object.entries(launch)
+              .map(([k, v]) => k + "=" + v)
+              .join("\n");
+            const init = new URLSearchParams({
+              ...launch,
+              hash: createHmac("sha256", secret).update(check).digest("hex"),
+            });
+            await page.goto(url + "/");
+            await page.goto(
+              url +
+                "/profile#tgWebAppData=" +
+                encodeURIComponent(init.toString()),
+            );
+            await page
+              .locator(".profile-card h2")
+              .filter({ hasText: "Test3" })
+              .waitFor();
+            assert.ok(
+              external.some((u) =>
+                u.includes("telegram.org/js/telegram-web-app"),
+              ),
+            );
+            console.log("Signed Mini App launch without SDK PASS");
             await page.context().setOffline(true);
             await page.goto(url + "/offline-test");
             await page.getByText("Нет подключения", { exact: true }).waitFor();
@@ -223,6 +354,9 @@ async function main() {
           if (engine !== browser) await engine.close();
         }
       }
+      docker(["rm", "-f", api]);
+      startApi(true);
+      await wait(async () => (await fetch(path + "health/live")).ok);
     }
     const ctx = await browser.newContext({
       viewport: { width: 390, height: 700 },
@@ -314,8 +448,16 @@ async function main() {
     }
     await p.goto(url + "/staff/scan");
     if (process.env.WEB_QA) {
+      await p.evaluate(() => {
+        navigator.mediaDevices.getUserMedia = async () => {
+          throw new DOMException("Denied", "NotAllowedError");
+        };
+      });
       await p.getByText("Сканировать QR", { exact: true }).click();
       await p.getByText("Закрыть сканер", { exact: true }).waitFor();
+      await p
+        .getByText("Разрешите камеру в настройках браузера", { exact: true })
+        .waitFor();
       await p.screenshot({ path: process.env.WEB_QA + "/scanner.png" });
       await p.getByText("Закрыть сканер", { exact: true }).click();
     }

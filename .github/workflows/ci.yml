@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, dev, deploy/coffeeanddot, feature/analytics-observability]
+    branches: [main, dev, deploy/coffeeanddot, feature/analytics-observability, fix/dec21-critical-stabilization]
   pull_request:
 
 permissions:
@@ -48,6 +48,11 @@ jobs:
       - name: Build production images
         run: docker compose --env-file .env.example -f compose.prod.yaml build backend frontend
 
+      - name: Test production Nginx, receipt access and lost purchase replies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/release_e2e.cjs
+
   backend:
     name: Backend quality and tests
     runs-on: ubuntu-latest
@@ -87,7 +92,7 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
       - name: Mypy
-        run: mypy app tests
+        run: mypy app tests scripts
       - name: Verify offline technical alerts
         run: python ../scripts/test_system_health.py
       - name: Apply migrations to clean PostgreSQL

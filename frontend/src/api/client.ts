@@ -1,3 +1,4 @@
+import { environment } from "../platform";
 import {
   changed,
   kindFor,
@@ -7,6 +8,7 @@ import {
 } from "./pending";
 import {
   code,
+  build,
   diagnosticState,
   installDiagnostics,
   observe,
@@ -260,6 +262,8 @@ async function sendRequest<T>(
   options: RequestInit & { idempotencyKey?: string } = {},
 ): Promise<T> {
   const headers = new Headers(options.headers);
+  headers.set("X-Client-Platform", environment());
+  headers.set("X-Client-Build", build);
   if (options.body && !(options.body instanceof FormData))
     headers.set("Content-Type", "application/json");
   const token = readToken();
@@ -304,12 +308,13 @@ async function sendRequest<T>(
     );
   }
 
-  observe(
-    flow,
-    response.ok ? "received" : "failed",
-    diagnostic,
-    response.status,
-  );
+  if (!(path === "/me" && response.status === 401 && !currentActor))
+    observe(
+      flow,
+      response.ok ? "received" : "failed",
+      diagnostic,
+      response.status,
+    );
   if (!response.ok) {
     if (!token && currentActor && response.status === 401)
       window.dispatchEvent(new Event("coffie-expired"));
@@ -484,7 +489,11 @@ async function bootstrapAuth(initData: string): Promise<AuthSession> {
       const me = await request<Pick<RawAuthResponse, "user" | "staff">>("/me");
       return normalizeAuth({ ...me, access_token: "", expires_at: "" });
     } catch (error) {
-      if (!["localhost", "127.0.0.1"].includes(location.hostname)) throw error;
+      if (
+        !["localhost", "127.0.0.1"].includes(location.hostname) ||
+        !(error instanceof ApiError && error.details?.dev_auth === true)
+      )
+        throw error;
     }
   }
   const raw = await request<RawAuthResponse>("/auth/telegram", {
@@ -816,6 +825,39 @@ interface ReviewItem {
 export const coffeeApi = {
   isDemo: isDemoMode,
   bootstrapAuth,
+  platformStats: (days: number) =>
+    request<{
+      items: {
+        platform: string;
+        users: number;
+        sessions: number;
+        registrations: number;
+        failures: number;
+        guests: number;
+        orders: number;
+        operations: number;
+        mean_ms: number | null;
+        p95_ms: number | null;
+      }[];
+      errors: {
+        platform: string;
+        build: string;
+        kind: string;
+        total: number;
+      }[];
+    }>("/admin/analytics/platforms?days=" + days),
+  requestCode: (identifier: string) =>
+    request<{ accepted: boolean }>("/auth/otp/request", {
+      method: "POST",
+      body: jsonBody({ identifier }),
+    }),
+  verifyCode: async (code: string) =>
+    normalizeAuth(
+      await request<RawAuthResponse>("/auth/otp/verify", {
+        method: "POST",
+        body: jsonBody({ code }),
+      }),
+    ),
   telegramWebLogin,
   passwordLogin,
   promotions: () => request<ListResponse<Promotion>>("/promotions"),

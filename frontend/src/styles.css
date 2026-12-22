@@ -3609,3 +3609,20 @@ details p {
 .business-filters select {
   max-width: 100%;
 }
+
+/* Let the text shrink before the theme and role controls overlap it. */
+.topbar .brand > span:last-child {
+  min-width: 0;
+}
+@media (max-width: 450px) {
+  .topbar .brand__mark {
+    display: none;
+  }
+  .topbar .brand strong {
+    white-space: normal;
+    line-height: 1.12;
+  }
+  .topbar .brand small {
+    display: none;
+  }
+}

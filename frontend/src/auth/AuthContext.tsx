@@ -27,6 +27,7 @@ interface AuthContextValue {
   isDemo: boolean;
   setActiveRole: (role: Role) => void;
   retry: () => void;
+  loginWithCode?: (code: string) => Promise<void>;
   loginWithTelegram: (payload: TelegramWebLoginData) => Promise<void>;
   loginWithPassword: (payload: PasswordLoginData) => Promise<void>;
   logout: () => Promise<void>;
@@ -141,6 +142,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isDemo: coffeeApi.isDemo,
       setActiveRole,
       retry: () => setAttempt((value) => value + 1),
+      loginWithCode: async (code) =>
+        acceptSession(await coffeeApi.verifyCode(code)),
       loginWithTelegram: async (payload) => {
         setLoading(true);
         setError(null);

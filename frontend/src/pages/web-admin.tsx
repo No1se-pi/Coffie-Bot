@@ -48,6 +48,87 @@ function BarList({
   );
 }
 
+function PlatformStats({ days }: { days: number }) {
+  const stats = useResource(() => coffeeApi.platformStats(days), [days]);
+  const labels: Record<string, string> = {
+    all: "Все платформы",
+    telegram: "Telegram",
+    browser: "Браузер",
+    pwa: "Установленное приложение",
+    unknown: "Не определено",
+    network: "Связь",
+    failed: "Запрос",
+    auth_error: "Вход",
+    camera: "Камера",
+    timeout: "Время ожидания",
+    chunk: "Загрузка приложения",
+    react: "Интерфейс",
+    exception: "Ошибка приложения",
+    rejected: "Обработка запроса",
+  };
+  return (
+    <details className="panel">
+      <summary>Платформы и качество работы</summary>
+      <p>
+        За {days} дней. Считаем пользователей с зафиксированной активностью один
+        раз в общем итоге. Входы — выданные сеансы, гостевые открытия могут
+        повторяться.
+      </p>
+      {stats.loading && <Loader />}
+      {stats.error && <ErrorState error={stats.error} onRetry={stats.reload} />}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,240px),1fr))",
+          gap: 12,
+        }}
+      >
+        {stats.data?.items.map((r) => (
+          <article key={r.platform} className="panel">
+            <h3>{labels[r.platform]}</h3>
+            {[
+              ["Пользователи", r.users],
+              ["Входы", r.sessions],
+              ["Регистрации", r.registrations],
+              ["Ошибки входа", r.failures],
+              ["Гостевые открытия", r.guests],
+              ["Создано заказов", r.orders],
+              ["Операции кассы", r.operations],
+              [
+                "Загрузка, средняя",
+                r.mean_ms == null ? "—" : r.mean_ms + " мс",
+              ],
+              ["Загрузка, p95", r.p95_ms == null ? "—" : r.p95_ms + " мс"],
+            ].map(([label, count]) => (
+              <div
+                key={label}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  paddingBlock: 5,
+                }}
+              >
+                <span>{label}</span>
+                <strong>{count}</strong>
+              </div>
+            ))}
+          </article>
+        ))}
+      </div>
+      <p className="muted">
+        Учитываются новые события с указанием платформы. Касса — прямые
+        начисления и списания. Загрузка измеряется до входа, p95 — время для 95%
+        замеров. Это выборка диагностики, не финансовый отчёт.
+      </p>
+      {stats.data?.errors.map((e) => (
+        <p key={[e.platform, e.kind, e.build].join("-")}>
+          {labels[e.platform]} · {e.build} · {labels[e.kind]} — {e.total}
+        </p>
+      ))}
+    </details>
+  );
+}
 export function AdminAnalyticsPage() {
   const [days, setDays] = useState(30);
   const resource = useResource(() => coffeeApi.getAdminAnalytics(days), [days]);
@@ -77,6 +158,7 @@ export function AdminAnalyticsPage() {
           </div>
         </div>
       </Panel>
+      {!coffeeApi.isDemo && <PlatformStats days={days} />}
       {coffeeApi.isDemo ? (
         <Panel>
           Для отчёта о покупках подключите сервер с данными программы.

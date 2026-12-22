@@ -967,11 +967,19 @@ export function MenuPage({ guest = false }: { guest?: boolean } = {}) {
         <ErrorState error={benefits.error} onRetry={benefits.reload} compact />
       )}
       {guest && venues.data && (
-        <VenueSelector
-          venues={venues.data.items}
-          selectedVenueId={venueSelection.selectedVenueId}
-          onSelect={venueSelection.selectVenue}
-        />
+        <details className="guest-venues">
+          <summary>
+            Заведение ·{" "}
+            {venues.data.items.find(
+              (v) => v.id === venueSelection.selectedVenueId,
+            )?.name ?? "Выбрать"}
+          </summary>
+          <VenueSelector
+            venues={venues.data.items}
+            selectedVenueId={venueSelection.selectedVenueId}
+            onSelect={venueSelection.selectVenue}
+          />
+        </details>
       )}
       {!guest && venues.data && venues.data.items.length > 0 && (
         <Link className="current-venue" to="/restaurants">
@@ -1172,12 +1180,12 @@ export function MenuPage({ guest = false }: { guest?: boolean } = {}) {
             оформлении.
           </p>
           {guest && cart.count > 0 && (
-            <button
+            <Link
               className="button button--primary order-wide-action"
-              onClick={() => document.getElementById("signin")?.focus()}
+              to="/cart"
             >
-              Корзина · {cart.count} — войти для заказа
-            </button>
+              Корзина · {cart.count}
+            </Link>
           )}
           {!guest && cart.count > 0 && (
             <Link

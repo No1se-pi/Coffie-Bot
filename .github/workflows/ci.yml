@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, dev, deploy/coffeeanddot, feature/analytics-observability, fix/dec21-critical-stabilization]
+    branches: [main, dev, deploy/coffeeanddot, feature/analytics-observability, fix/dec21-critical-stabilization, feature/standalone-web-pwa]
   pull_request:
 
 permissions:

@@ -109,61 +109,9 @@ function effectiveNavRole(
   return role;
 }
 
-import { MenuPage } from "../pages/customer";
+import { PublicShop } from "./PublicShop";
 import { coffeeApi } from "../api/client";
-import { useResource } from "../hooks/useResource";
 import { getTelegramInitData } from "../telegram";
-import { Install } from "../install";
-function PublicShop() {
-  const auth = useAuth();
-  const [login, show] = useState(false);
-  const info = useResource(coffeeApi.getContacts);
-  const offers = useResource(coffeeApi.promotions);
-  return (
-    <main style={{ maxWidth: 720, margin: "auto", padding: "18px 16px 100px" }}>
-      <h1>{info.data?.coffee_shop_name ?? "Меню"}</h1>
-      <p>
-        Выбирайте товары без регистрации. Для заказа, начисления и списания
-        баллов войдите в свой профиль.
-      </p>
-      <button
-        id="signin"
-        className="button button--primary"
-        onClick={() => show(!login)}
-      >
-        Войти через Telegram
-      </button>
-      {login && <TelegramLogin onLogin={auth.loginWithTelegram} />}
-      <Install />
-      <details>
-        <summary>Адреса и часы работы</summary>
-        {info.data?.locations.map((l) => (
-          <p key={l.id}>
-            <strong>{l.name}</strong> · {l.address}
-            <br />
-            {l.hours} {l.phone}
-          </p>
-        ))}
-        {info.data?.support_contact}
-        {info.error && <ErrorState error={info.error} onRetry={info.reload} />}
-      </details>
-      <details>
-        <summary>Акции</summary>
-        {offers.data?.items.map((o) => (
-          <p key={o.id}>
-            <strong>{o.title}</strong>
-            <br />
-            {o.text}
-          </p>
-        ))}
-        {offers.error && (
-          <ErrorState error={offers.error} onRetry={offers.reload} />
-        )}
-      </details>
-      <MenuPage guest />
-    </main>
-  );
-}
 function SessionButtons() {
   const auth = useAuth();
   const [status, set] = useState("");
@@ -197,18 +145,21 @@ function SessionButtons() {
 }
 export function AuthGate() {
   const auth = useAuth();
+  const route = useLocation();
+  // Public browsing does not wait for a Telegram widget or a failed session refresh.
+  if (
+    !auth.actor &&
+    !getTelegramInitData() &&
+    !/^[/]admin(?:[/]|$)/.test(route.pathname) &&
+    !auth.isDemo
+  )
+    return <PublicShop checking={auth.loading} />;
   if (auth.loading)
     return (
       <div className="bootstrap">
         <Loader label="Проверяем вход…" />
       </div>
     );
-  if (
-    auth.error &&
-    !getTelegramInitData() &&
-    !location.pathname.startsWith("/admin")
-  )
-    return <PublicShop />;
   if (auth.error)
     return (
       <div className="bootstrap">

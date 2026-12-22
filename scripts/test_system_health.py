@@ -3,6 +3,15 @@ from system_health import log_stats, notify
 
 
 class HealthTests(unittest.TestCase):
+    def test_platform(self):
+        stats=log_stats(['{"event":"client_observation","platform":"browser","build":"20261222.2","stage":"ready","flow":"app","elapsed":110}'],None)
+        self.assertEqual(stats["platforms"]["browser/20261222.2"]["p95_ms"],110)
+
+    def test_space(self):
+        from system_health import storage_alerts
+        self.assertEqual(storage_alerts(4096, 20480, 89), [])
+        self.assertEqual(len(storage_alerts(900, 20480, 91)), 5)
+
     def test_rate_limit_and_recovery(self):
         messages = []
         first = notify(["disk"], {}, 10000, messages.append)

@@ -139,6 +139,7 @@ else
 fi
 
 printf '%s\n' "Building production images..."
+sh "$SCRIPT_DIR/check-space.sh" "$(docker info --format '{{.DockerRootDir}}')" "${BUILD_FREE_MB:-5120}"
 compose build --pull
 
 # Backfills and constraint changes must see a quiescent database. Keeping old

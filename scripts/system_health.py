@@ -28,6 +28,7 @@ def run(*args, data=None):
 
 def log_stats(lines, search):
     errors = client_errors = frontend_errors = 0
+    platforms = {}
     hits = []
     durations = []
     replays = conflicts = 0
@@ -39,6 +40,17 @@ def log_stats(lines, search):
             continue
         if not isinstance(row, dict):
             continue
+        if row.get("event") == "client_observation":
+            platform = row.get("platform")
+            build = row.get("build")
+            if platform in ("browser", "pwa", "ios", "android", "web", "tdesktop", "macos", "weba", "webk", "unknown") and re.fullmatch(r"[0-9]{8}[.][0-9]{1,3}", str(build)):
+                bucket = platforms.setdefault(f"{platform}/{build}", {"loads": [], "errors": {}})
+                stage = row.get("stage")
+                elapsed = row.get("elapsed")
+                if row.get("flow") == "app" and stage == "ready" and isinstance(elapsed, int):
+                    bucket["loads"].append(elapsed)
+                if stage in ("exception","react","chunk","network","failed","stale","timeout","rejected","camera"):
+                    bucket["errors"][stage] = bucket["errors"].get(stage, 0) + 1
         if row.get("event")=="client_observation" and row.get("stage") in ("exception","react","chunk","network","failed","stale","timeout","rejected","camera"):
             frontend_errors+=1
         if row.get("event") == "http_request":
@@ -63,7 +75,11 @@ def log_stats(lines, search):
         replays += int(row.get("outcome") == "replay")
     durations.sort()
     percentiles={"p%d_ms"%p:durations[(len(durations)*p-1)//100] if durations else None for p in (50,95,99)}
-    return {**percentiles,"http_4xx":client_errors,"frontend_errors":frontend_errors,"http_5xx": errors, "requests": len(durations), "replays": replays,
+    for bucket in platforms.values():
+        loads = sorted(bucket.pop("loads"))
+        bucket.update(samples=len(loads), average_ms=sum(loads)//len(loads) if loads else None,
+                      p95_ms=loads[(len(loads)*95-1)//100] if loads else None)
+    return {"platforms": platforms, **percentiles,"http_4xx":client_errors,"frontend_errors":frontend_errors,"http_5xx": errors, "requests": len(durations), "replays": replays,
             "idempotency_conflicts": conflicts, "auth_errors": auth_errors,
             "permission_denials": access_errors, "media_endpoint_errors": upload_errors,
             "merge_endpoint_errors": merge_errors,
@@ -91,7 +107,11 @@ def inspect(search):
         alarms.append("queue")
     if stats["http_5xx"] >= int(os.getenv("OPS_HTTP_ERRORS", "5")):
         alarms.append("http_5xx")
-    free = shutil.disk_usage(ROOT).free // 1048576
+    disk = shutil.disk_usage(ROOT)
+    free = disk.free // 1048576
+    fs = os.statvfs(ROOT)
+    inode = 100 - 100 * fs.f_favail / fs.f_files if fs.f_files else 0
+    alarms.extend(storage_alerts(free, disk.total // 1048576, inode))
     if free < int(os.getenv("OPS_FREE_MB", "1500")):
         alarms.append("disk")
     proxy = run("systemctl", "is-active", "nginx")
@@ -103,6 +123,19 @@ def inspect(search):
     return {"checkout": run("git", "rev-parse", "HEAD"), "services": services,
             "proxy": proxy, "backup_result": backup, "free_mb": free, "finance": finance,
             "last_15m": stats, "alarms": sorted(alarms)}
+
+
+def storage_alerts(free, total, inode_percent):
+    alarms = []
+    for threshold in (20, 10):
+        if free * 100 < total * threshold:
+            alarms.append(f"disk_under_{threshold}pct")
+    for threshold in (3, 1):
+        if free < threshold * 1024:
+            alarms.append(f"disk_under_{threshold}GiB")
+    if inode_percent >= 90:
+        alarms.append("inode_critical")
+    return alarms
 
 
 def notify(alarms, state, now, send):
@@ -148,10 +181,15 @@ if __name__ == "__main__":
         with (folder / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = json.loads(path.read_text()) if path.exists() else {}
+            now = time.time()
+            samples = [s for s in state.get("samples", []) if now-3600 <= s[0] <= now]
+            if samples and max(s[1] for s in samples)-report["free_mb"] >= 1024:
+                report["alarms"].append("disk_growth_1GiB_hour")
             try:
                 updated = notify(report["alarms"], state, time.time(), send_technical)
             except Exception:
                 raise SystemExit("Technical channel unavailable. Check OPS configuration.") from None
+            updated = dict(updated, samples=(samples + [[now, report["free_mb"]]])[-120:])
             if updated != state:
                 temp = path.with_suffix(".tmp")
                 temp.write_text(json.dumps(updated))

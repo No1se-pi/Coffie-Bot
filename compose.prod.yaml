@@ -1,6 +1,13 @@
 name: ${COMPOSE_PROJECT_NAME:-coffie-bot}
 
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-backend-common: &backend-common
+  logging: *logs
   build:
     context: .
     dockerfile: backend/Dockerfile
@@ -23,6 +30,8 @@ x-backend-common: &backend-common
     TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:?Set TELEGRAM_BOT_USERNAME in .env}
     TELEGRAM_WEBAPP_URL: ${TELEGRAM_WEBAPP_URL:?Set TELEGRAM_WEBAPP_URL in .env}
     TELEGRAM_INIT_DATA_TTL_SECONDS: ${TELEGRAM_INIT_DATA_TTL_SECONDS:-600}
+    BROWSER_CUSTOMER_SECONDS: ${BROWSER_CUSTOMER_SECONDS:-2592000}
+    BROWSER_STAFF_SECONDS: ${BROWSER_STAFF_SECONDS:-43200}
     SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-900}
     SESSION_TOKEN_PEPPER: ${SESSION_TOKEN_PEPPER:?Set SESSION_TOKEN_PEPPER in .env}
     ADMIN_WEB_USERNAME: ${ADMIN_WEB_USERNAME:-}
@@ -40,6 +49,7 @@ x-backend-common: &backend-common
 
 services:
   db:
+    logging: *logs
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-coffie}
@@ -127,6 +137,7 @@ services:
     stop_grace_period: 90s
 
   frontend:
+    logging: *logs
     build:
       context: .
       dockerfile: frontend/Dockerfile

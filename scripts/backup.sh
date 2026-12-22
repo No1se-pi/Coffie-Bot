@@ -59,6 +59,7 @@ if [ -d "$DESTINATION" ] && [ -n "$(find "$DESTINATION" -mindepth 1 -maxdepth 1 
     printf 'Backup destination is not empty: %s\n' "$DESTINATION" >&2
     exit 1
 fi
+sh "$SCRIPT_DIR/check-space.sh" "$DESTINATION" "${BACKUP_FREE_MB:-1024}"
 mkdir -p "$DESTINATION"
 DESTINATION=$(CDPATH= cd -- "$DESTINATION" && pwd -P)
 

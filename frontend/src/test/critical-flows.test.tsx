@@ -1369,14 +1369,10 @@ describe("critical Mini App flows", () => {
       </MemoryRouter>,
     );
 
-    await user.type(
-      screen.getByLabelText("UUID исходного профиля"),
-      sourceUserId,
-    );
-    await user.type(
-      screen.getByLabelText("UUID основного профиля"),
-      canonicalUserId,
-    );
+    await user.click(screen.getByLabelText("UUID исходного профиля"));
+    await user.paste(sourceUserId);
+    await user.click(screen.getByLabelText("UUID основного профиля"));
+    await user.paste(canonicalUserId);
     await user.click(
       screen.getByRole("button", { name: "Показать последствия" }),
     );
@@ -1402,10 +1398,8 @@ describe("critical Mini App flows", () => {
       "keep_canonical",
     );
 
-    await user.type(
-      screen.getByLabelText("Причина объединения"),
-      "Подтверждённый дубликат",
-    );
+    await user.click(screen.getByLabelText("Причина объединения"));
+    await user.paste("Подтверждённый дубликат");
     await user.click(screen.getByRole("checkbox", { name: /я понимаю/i }));
     const confirmButton = screen.getByRole("button", {
       name: "Объединить профили",
@@ -1434,10 +1428,8 @@ describe("critical Mini App flows", () => {
     expect(retryKey).toBe(firstKey);
 
     await user.clear(screen.getByLabelText("Причина объединения"));
-    await user.type(
-      screen.getByLabelText("Причина объединения"),
-      "Клиент подтвердил дубликат",
-    );
+    await user.click(screen.getByLabelText("Причина объединения"));
+    await user.paste("Клиент подтвердил дубликат");
     await user.click(screen.getByRole("checkbox", { name: /я понимаю/i }));
     await user.click(confirmButton);
 

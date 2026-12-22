@@ -152,6 +152,78 @@ async function main() {
     const path = url + "/api/v1/";
     await wait(async () => (await fetch(path + "health/live")).ok);
     browser = await chromium.launch({ channel: "chrome" });
+    if (process.env.WEB_QA) {
+      const engines = require("playwright-core");
+      const fs = require("node:fs");
+      const folder = process.env.WEB_QA;
+      fs.mkdirSync(folder, { recursive: true });
+      for (const type of ["chromium", "firefox", "webkit"]) {
+        const engine =
+          type === "chromium" ? browser : await engines[type].launch();
+        try {
+          const page = await engine.newPage({
+            serviceWorkers: type === "chromium" ? "allow" : "block",
+            viewport: { width: 390, height: 844 },
+          });
+          page.setDefaultTimeout(9000);
+          const external = [];
+          page.on("pageerror", (e) =>
+            console.log(type, e.name, e.message.slice(0, 100)),
+          );
+          await page.route("https://**/*", (r) => {
+            external.push(r.request().url());
+            return r.abort();
+          });
+          // Suppress local DEV_AUTH, as on a production domain.
+          await page.route("**/api/v1/auth/telegram", (r) =>
+            r.fulfill({ status: 401, json: {} }),
+          );
+          await page.goto(url);
+          await page.getByText("В корзину", { exact: true }).first().waitFor();
+          assert.equal(
+            external.filter((u) => u.includes("telegram.org/js")).length,
+            0,
+          );
+          assert.equal(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+            true,
+          );
+          await page.screenshot({
+            path: folder + "/" + type + "-guest.png",
+            fullPage: true,
+          });
+          await page.setViewportSize({ width: 1366, height: 840 });
+          await page.screenshot({ path: folder + "/" + type + "-desktop.png" });
+          await page.goto(url + "/admin");
+          await page
+            .getByText("Вход через Telegram", { exact: true })
+            .waitFor()
+            .catch(async (e) => {
+              console.log(
+                (await page.locator("body").innerText()).slice(0, 200),
+              );
+              throw e;
+            });
+          await page.screenshot({ path: folder + "/" + type + "-login.png" });
+          if (type === "chromium") {
+            await page.evaluate(() =>
+              navigator.serviceWorker.ready.then(() => true),
+            );
+            await page.reload();
+            await page.context().setOffline(true);
+            await page.goto(url + "/offline-test");
+            await page.getByText("Нет подключения", { exact: true }).waitFor();
+            await page.screenshot({ path: folder + "/offline.png" });
+          }
+          console.log(type, "public menu and login PASS");
+          await page.close();
+        } finally {
+          if (engine !== browser) await engine.close();
+        }
+      }
+    }
     const ctx = await browser.newContext({
       viewport: { width: 390, height: 700 },
     });
@@ -207,6 +279,17 @@ async function main() {
     const first = await receipt();
     assert.ok(first.ok(), "receipt " + first.status());
     assert.equal((await first.json()).id, (await (await receipt()).json()).id);
+    if (process.env.WEB_QA) {
+      await p.goto(url + "/profile");
+      await p
+        .getByText("Личные данные и лояльность", { exact: true })
+        .waitFor();
+      await p.screenshot({ path: process.env.WEB_QA + "/profile.png" });
+      await p.goto(url + "/more");
+      await p.getByText("Помощь → Диагностика").click();
+      await p.getByText(/Сервер — доступен/).waitFor();
+      await p.screenshot({ path: process.env.WEB_QA + "/diagnostics.png" });
+    }
     await p.locator("select").first().selectOption("owner");
     await p.goto(url + "/admin");
     const row = p
@@ -224,7 +307,18 @@ async function main() {
       "Nginx CSP, authenticated receipt, no-store, private image, zoom PASS",
     );
     await p.locator("select").first().selectOption("staff");
+    if (process.env.WEB_QA) {
+      await p.goto(url + "/staff");
+      await p.getByText("Начислить баллы", { exact: true }).first().waitFor();
+      await p.screenshot({ path: process.env.WEB_QA + "/staff.png" });
+    }
     await p.goto(url + "/staff/scan");
+    if (process.env.WEB_QA) {
+      await p.getByText("Сканировать QR", { exact: true }).click();
+      await p.getByText("Закрыть сканер", { exact: true }).waitFor();
+      await p.screenshot({ path: process.env.WEB_QA + "/scanner.png" });
+      await p.getByText("Закрыть сканер", { exact: true }).click();
+    }
     await p.getByLabel("Короткий код").fill(short);
     await p.getByText("Найти клиента", { exact: true }).click();
     await p.getByPlaceholder("460").fill("200");

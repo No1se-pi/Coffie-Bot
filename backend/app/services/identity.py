@@ -195,6 +195,7 @@ class IdentityService:
         self,
         payload: Mapping[str, str | int | None],
         *,
+        browser: bool = False,
         ip_address: str | None = None,
         user_agent: str | None = None,
         now: datetime | None = None,
@@ -212,6 +213,7 @@ class IdentityService:
         telegram_user = verifier.verify(payload, now=current_time)
         return await self._authenticate_telegram_user(
             telegram_user,
+            browser=browser,
             ip_address=ip_address,
             user_agent=user_agent,
             now=current_time,
@@ -309,6 +311,7 @@ class IdentityService:
         self,
         telegram_user: TelegramUserData,
         *,
+        browser: bool = False,
         ip_address: str | None,
         user_agent: str | None,
         now: datetime,
@@ -328,6 +331,15 @@ class IdentityService:
                 user_agent=safe_user_agent,
                 now=now,
             )
+            if browser and registration.identity.role not in (Role.ADMIN, Role.OWNER):
+                ttl = (
+                    self._settings.browser_staff_seconds
+                    if registration.identity.staff
+                    else self._settings.browser_customer_seconds
+                )
+                issued = issue_session_token(
+                    ttl=timedelta(seconds=ttl), pepper=_session_pepper(self._settings), now=now
+                )
             self._repository.create_session(
                 user_id=registration.identity.user.id,
                 issued=issued,

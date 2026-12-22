@@ -113,3 +113,75 @@ def test_browser_login_rejects_tampering_and_expiration() -> None:
         verifier.verify(tampered, now=now)
     with pytest.raises(AppError):
         verifier.verify(signed_web_login(auth_date=now - timedelta(minutes=11)), now=now)
+
+
+@pytest.mark.asyncio
+async def test_web_cookie_identity_and_revocation() -> None:
+    import os
+    from uuid import uuid4
+
+    import httpx
+    from pydantic import SecretStr
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.core.config import Settings
+    from app.db.session import Database
+    from app.main import create_app
+
+    url = os.getenv("DATABASE_URL", "")
+    if not url.startswith("postgresql+asyncpg://"):
+        pytest.skip("PostgreSQL required")
+    engine = create_async_engine(url)
+    connection = await engine.connect()
+    transaction = await connection.begin()
+    sessions = async_sessionmaker(
+        connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    settings = Settings(
+        app_env="test",
+        database_url=url,
+        bot_token=SecretStr(BOT_TOKEN),
+        cors_origins=["https://test"],
+    )
+    app = create_app(settings=settings, database=Database(engine, sessions))
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://test/api/v1/"
+        ) as client:
+            for path in ["venues", "menu/items", "menu/categories", "contacts", "promotions"]:
+                assert (await client.get(path)).status_code == 200
+            assert (await client.get("me")).status_code == 401
+            payload = signed_web_login(
+                auth_date=datetime.now(UTC), user_id=uuid4().int % 10**12 + 10**12
+            )
+            headers = {"X-Coffie-Web": "1", "origin": "https://test"}
+
+            async def login() -> str:
+                response = await client.post("auth/telegram/web", json=payload, headers=headers)
+                assert response.status_code == 200
+                assert not response.json()["access_token"]
+                for flag in ["httponly", "secure", "samesite=strict"]:
+                    assert flag in response.headers["set-cookie"].lower()
+                return str(response.json()["user"]["id"])
+
+            uid = await login()
+            assert (
+                await client.get("me", headers={**headers, "X-Coffie-Actor": str(uuid4())})
+            ).status_code == 401
+            old = client.cookies["__Host-coffie"]
+            assert await login() == uid
+            assert (await client.get("me")).status_code == 401
+            assert (
+                await client.post("auth/logout", headers={**headers, "origin": "https://other"})
+            ).status_code == 403
+            assert (await client.post("auth/logout-others", headers=headers)).status_code == 204
+            assert (
+                await client.get("me", headers={"authorization": "Bearer " + old})
+            ).status_code == 401
+            assert (await client.get("me", headers=headers)).json()["user"]["id"] == uid
+            assert (await client.post("auth/logout", headers=headers)).status_code == 204
+            assert (await client.get("me", headers=headers)).status_code == 401
+    finally:
+        await transaction.rollback()
+        await connection.close()
+        await engine.dispose()

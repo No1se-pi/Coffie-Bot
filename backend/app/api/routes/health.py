@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -39,5 +39,8 @@ async def check_database_ready(
 
 
 @router.get("/ready", response_model=HealthResponse, status_code=status.HTTP_200_OK)
-async def readiness(_: Annotated[None, Depends(check_database_ready)]) -> HealthResponse:
+async def readiness(
+    request: Request, response: Response, _: Annotated[None, Depends(check_database_ready)]
+) -> HealthResponse:
+    response.headers["X-App-Version"] = request.app.version
     return HealthResponse()

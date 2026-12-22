@@ -37,7 +37,6 @@ router = APIRouter(tags=["public-content"])
     status_code=status.HTTP_200_OK,
 )
 async def menu_categories(
-    _actor: Annotated[Actor, Depends(get_current_actor)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     venue_id: Annotated[UUID | None, Query()] = None,
 ) -> MenuCategoryListResponse:
@@ -52,7 +51,6 @@ async def menu_categories(
     status_code=status.HTTP_200_OK,
 )
 async def menu_items(
-    _actor: Annotated[Actor, Depends(get_current_actor)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     category_id: Annotated[UUID | None, Query()] = None,
     available: Annotated[bool | None, Query()] = None,
@@ -73,12 +71,11 @@ async def menu_items(
     status_code=status.HTTP_200_OK,
 )
 async def promotions(
-    _actor: Annotated[Actor, Depends(get_current_actor)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     active: Annotated[bool, Query()] = True,
     venue_id: Annotated[UUID | None, Query()] = None,
 ) -> PromotionListResponse:
-    items = await PublicRepository(session).list_promotions(active=active, venue_id=venue_id)
+    items = await PublicRepository(session).list_promotions(active=True, venue_id=venue_id)
     return promotions_response(items)
 
 
@@ -88,7 +85,6 @@ async def promotions(
     status_code=status.HTTP_200_OK,
 )
 async def contacts(
-    _actor: Annotated[Actor, Depends(get_current_actor)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ContactsResponse:
     repository = PublicRepository(session)

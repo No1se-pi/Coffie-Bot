@@ -110,6 +110,8 @@ class PublicRepository:
             (
                 await self._session.scalars(
                     select(Promotion)
+                    .join(Venue, Venue.id == Promotion.venue_id)
+                    .where(Venue.is_active.is_(True), Venue.archived_at.is_(None))
                     .where(*filters)
                     .order_by(
                         Promotion.pinned.desc(),
@@ -137,7 +139,14 @@ class PublicRepository:
             (
                 await self._session.scalars(
                     select(Location)
-                    .where(Location.is_active.is_(True))
+                    .outerjoin(Venue, Venue.id == Location.venue_id)
+                    .where(
+                        Location.is_active.is_(True),
+                        or_(
+                            Location.venue_id.is_(None),
+                            Venue.is_active.is_(True) & Venue.archived_at.is_(None),
+                        ),
+                    )
                     .order_by(Location.sort_order, Location.id)
                 )
             ).all()

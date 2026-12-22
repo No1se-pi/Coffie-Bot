@@ -17,7 +17,7 @@ from app.schemas.identity import (
     TelegramWebLoginRequest,
     auth_response,
 )
-from app.security.rbac import Actor, get_current_actor
+from app.security.rbac import Actor, browser_request, get_current_actor
 from app.services.identity import IdentityService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -52,30 +52,35 @@ async def telegram_auth(
     status_code=status.HTTP_200_OK,
 )
 async def telegram_web_auth(
+    response: Response,
     payload: TelegramWebLoginRequest,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> AuthResponse:
+    web = browser_request(request)
     settings = cast(Settings, request.app.state.settings)
     result = await IdentityService(
         settings=settings,
         repository=IdentityRepository(session),
     ).authenticate_web_login(
         payload.model_dump(),
+        browser=web,
         ip_address=_client_ip(request),
         user_agent=request.headers.get("User-Agent"),
     )
-    return auth_response(result)
+    return _login_response(response, auth_response(result), web)
 
 
 @router.post("/password", response_model=AuthResponse, status_code=status.HTTP_200_OK)
 async def password_auth(
+    response: Response,
     payload: PasswordLoginRequest,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> AuthResponse:
     """Authenticate the single configured admin without trusting browser roles."""
 
+    web = browser_request(request)
     settings = cast(Settings, request.app.state.settings)
     result = await IdentityService(
         settings=settings,
@@ -86,7 +91,7 @@ async def password_auth(
         ip_address=_client_ip(request),
         user_agent=request.headers.get("User-Agent"),
     )
-    return auth_response(result)
+    return _login_response(response, auth_response(result), web)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -101,10 +106,45 @@ async def logout(
         repository=IdentityRepository(session),
     )
     await service.logout(session_id=actor.session_id, user_id=actor.user_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    response = Response(status_code=204)
+    if browser_request(request):
+        response.delete_cookie("__Host-coffie", secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@router.post("/logout-others", status_code=204)
+async def logout_others(
+    actor: Annotated[Actor, Depends(get_current_actor)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    from datetime import UTC, datetime
+
+    await IdentityRepository(session).revoke_others(
+        actor.user_id, actor.session_id, datetime.now(UTC)
+    )
+    return Response(status_code=204)
 
 
 def _client_ip(request: Request) -> str | None:
     """Use the socket peer; proxy-header trust must be configured centrally."""
 
     return request.client.host if request.client is not None else None
+
+
+def _login_response(response: Response, data: AuthResponse, web: bool) -> AuthResponse:
+    response.headers["Cache-Control"] = "no-store"
+    if web:
+        from datetime import UTC, datetime
+
+        response.set_cookie(
+            "__Host-coffie",
+            data.access_token,
+            secure=True,
+            httponly=True,
+            samesite="strict",
+            max_age=None
+            if data.user.role.value in ("admin", "owner")
+            else max(1, int((data.expires_at - datetime.now(UTC)).total_seconds())),
+        )
+        data.access_token = ""
+    return data

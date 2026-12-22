@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     telegram_auth_future_skew_seconds: int = Field(default=30, ge=0, le=300)
     telegram_init_data_max_bytes: int = Field(default=16_384, ge=1024, le=65_536)
 
+    browser_customer_seconds: int = Field(default=2592000, ge=300, le=2592000)
+    browser_staff_seconds: int = Field(default=43200, ge=300, le=43200)
     session_ttl_seconds: int = Field(default=900, ge=300, le=86_400)
     session_token_pepper: SecretStr | None = None
     admin_web_username: str | None = Field(default=None, min_length=3, max_length=64)

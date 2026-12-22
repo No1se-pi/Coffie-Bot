@@ -430,6 +430,18 @@ class IdentityRepository:
             staff = None
         return IdentityAccessRecord(user=user, staff=staff)
 
+    async def revoke_others(self, user_id: UUID, current: UUID, now: datetime) -> None:
+        from sqlalchemy import update
+
+        async with self.transaction():
+            await self._session.execute(
+                update(Session)
+                .where(
+                    Session.user_id == user_id, Session.id != current, Session.revoked_at.is_(None)
+                )
+                .values(revoked_at=now, revoke_reason="user_logout_others")
+            )
+
     async def revoke_session(
         self,
         *,

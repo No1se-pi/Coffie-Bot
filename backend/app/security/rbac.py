@@ -110,6 +110,7 @@ async def load_actor(
     raw_token: str,
     pepper: str | None,
     now: datetime | None = None,
+    session_limits: dict[Role, int] | None = None,
 ) -> Actor:
     current_time = now or datetime.now(UTC)
     token_hash = hash_session_token(raw_token, pepper=pepper)
@@ -150,6 +151,14 @@ async def load_actor(
         permissions: frozenset[PermissionCode] = frozenset()
     else:
         role = staff.role
+        # A promotion must never extend privileges to an old customer login.
+        if (
+            session_limits
+            and (current_time - db_session.created_at).total_seconds() >= session_limits[role]
+        ):
+            raise AppError(
+                code=ErrorCode.INVALID_SESSION, message="Войдите заново", status_code=401
+            )
         staff_id = staff.id
         overrides = {item.permission: item.allowed for item in staff.permissions}
         permissions = resolve_permissions(role, overrides)
@@ -164,11 +173,29 @@ async def load_actor(
     )
 
 
+def browser_request(request: Request) -> bool:
+    if request.headers.get("X-Coffie-Web") != "1":
+        return False
+    origin = request.headers.get("origin")
+    if request.headers.get("sec-fetch-site", "same-origin") != "same-origin" or (
+        origin and origin not in request.app.state.settings.cors_origins
+    ):
+        raise AppError(
+            code=ErrorCode.INVALID_SESSION, message="Недопустимый источник запроса", status_code=403
+        )
+    return True
+
+
 async def get_current_actor(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> Actor:
+    # Custom header requires a preflight. Cross-origin callers cannot opt into cookie auth.
+    if credentials is None and browser_request(request):
+        cookie = request.cookies.get("__Host-coffie")
+        if cookie:
+            credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=cookie)
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise AppError(
             code=ErrorCode.AUTHENTICATION_REQUIRED,
@@ -185,7 +212,21 @@ async def get_current_actor(
         session,
         raw_token=credentials.credentials,
         pepper=pepper,
+        session_limits={
+            role: settings.session_ttl_seconds
+            if role in (Role.ADMIN, Role.OWNER)
+            else settings.browser_staff_seconds
+            for role in Role
+        },
     )
+    # A different tab may have replaced the cookie after the form was opened.
+    expected = request.headers.get("X-Coffie-Actor")
+    if expected and expected != str(actor.user_id):
+        raise AppError(
+            code=ErrorCode.INVALID_SESSION,
+            message="Профиль изменился. Войдите снова.",
+            status_code=401,
+        )
     if request.method != "GET" and not request.url.path.endswith("/diagnostics"):
         observe_event(__name__, "actor_authenticated", service="backend", outcome="ok")
     return actor

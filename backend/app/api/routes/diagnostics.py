@@ -50,7 +50,9 @@ class Observation(BaseModel):
     ]
     build: str = Field(pattern=r"^[0-9]{8}[.][0-9]{1,3}$", max_length=12)
     width: int = Field(ge=0, le=10000)
-    platform: Literal["ios", "android", "web", "tdesktop", "unknown", "macos", "weba", "webk"]
+    platform: Literal[
+        "ios", "android", "web", "tdesktop", "unknown", "macos", "weba", "webk", "browser", "pwa"
+    ]
     visible: bool
     online: bool
     elapsed: int = Field(ge=0, le=86400000)

@@ -1,5 +1,5 @@
 import { Component, useState, type ReactNode } from "react";
-import { base, build, diagnosticState, observe } from "../diagnostics";
+import { base, build, diagnosticState, renderFailure } from "../diagnostics";
 import { Button } from "./ui";
 
 export function CopyCode({ value }: { value: string }) {
@@ -74,7 +74,7 @@ export function Diagnostics() {
 export class RenderBoundary extends Component<{ children: ReactNode }> {
   state = { failed: false };
   static getDerivedStateFromError() {
-    observe("app", "react");
+    renderFailure();
     return { failed: true };
   }
   render() {

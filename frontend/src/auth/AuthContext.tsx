@@ -47,10 +47,14 @@ function operationalRoles(actor: Actor): Role[] {
 
 function preferredRole(session: AuthSession): Role {
   const roles = operationalRoles(session.actor);
-  const stored = window.sessionStorage.getItem(
-    "coffie.active-role",
-  ) as Role | null;
-  if (stored && roles.includes(stored)) return stored;
+  try {
+    const stored = window.sessionStorage.getItem(
+      "coffie.active-role",
+    ) as Role | null;
+    if (stored && roles.includes(stored)) return stored;
+  } catch {
+    /* Private WebViews may disable storage. */
+  }
   return roles.includes("customer") ? "customer" : session.actor.role;
 }
 
@@ -107,7 +111,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (role: Role) => {
       if (!availableRoles.includes(role)) return;
       setActiveRoleState(role);
-      window.sessionStorage.setItem("coffie.active-role", role);
+      try {
+        window.sessionStorage.setItem("coffie.active-role", role);
+      } catch {
+        /* In-memory role remains valid. */
+      }
     },
     [availableRoles],
   );

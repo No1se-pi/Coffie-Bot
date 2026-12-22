@@ -1,9 +1,17 @@
 import {
+  changed,
+  kindFor,
+  readPending,
+  releasePending,
+  savePending,
+} from "./pending";
+import {
   code,
   diagnosticState,
   installDiagnostics,
   observe,
   parsed,
+  relayResult,
   requestFlow,
 } from "../diagnostics";
 import type {
@@ -137,6 +145,7 @@ export class ApiError extends Error {
   }
 }
 
+let currentActor = "";
 let inMemoryToken: string | null = null;
 
 function readToken(): string | null {
@@ -150,6 +159,7 @@ function readToken(): string | null {
 }
 
 export function setSessionToken(token: string | null): void {
+  if (!token) currentActor = "";
   inMemoryToken = token;
   try {
     if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
@@ -168,7 +178,84 @@ interface ErrorEnvelope {
   };
 }
 
+// For staff transactions wait for React's successful result render before forgetting the key.
+const acknowledgements = new WeakMap<object, () => void>();
+export function acknowledgeOperation(operation: OperationResult) {
+  acknowledgements.get(operation)?.();
+  acknowledgements.delete(operation);
+}
+type CommandOptions = RequestInit & { idempotencyKey?: string };
+export function checkOperation(key: string, kind: string, diagnostic: string) {
+  return request<{ operation_id: string | null; status: string }>(
+    "/me/operation-result",
+    {
+      method: "POST",
+      body: JSON.stringify({ key, kind }),
+      headers: { "X-Diagnostic-Code": diagnostic },
+    },
+  );
+}
 async function request<T>(
+  path: string,
+  options: CommandOptions = {},
+): Promise<T> {
+  const key = options.idempotencyKey;
+  const actor = currentActor;
+  const kind = kindFor(path);
+  if (!actor || !key || !kind) return sendRequest<T>(path, options);
+  const headers = new Headers(options.headers);
+  let retry = false;
+  try {
+    const prior = readPending(actor);
+    if (prior && (prior.key !== key || prior.kind !== kind)) {
+      window.dispatchEvent(new Event(changed));
+      throw new ApiError("Сначала проверьте результат предыдущей операции.", {
+        status: 409,
+        requestId: prior.diagnostic,
+      });
+    }
+    retry = !!prior;
+    const diagnostic =
+      prior?.diagnostic || headers.get("X-Diagnostic-Code") || code();
+    headers.set("X-Diagnostic-Code", diagnostic);
+    observe(requestFlow(path), retry ? "retry" : "click", diagnostic);
+    if (
+      !prior &&
+      !savePending(actor, { kind, key, diagnostic, started: Date.now() })
+    )
+      throw Error();
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError(
+      "Не удалось сохранить код операции. Проверьте доступ к хранилищу устройства. Запрос не отправлен.",
+      { status: 409 },
+    );
+  }
+  try {
+    const result = await sendRequest<T>(path, { ...options, headers });
+    if (
+      (path === "/staff/operations/purchase" ||
+        path === "/staff/operations/redemption") &&
+      result &&
+      typeof result === "object"
+    ) {
+      acknowledgements.set(result, () => releasePending(actor, key));
+    } else releasePending(actor, key);
+    return result;
+  } catch (e) {
+    // A later rejection cannot rule out a previous successful commit.
+    if (
+      !retry &&
+      e instanceof ApiError &&
+      [400, 401, 403, 404, 409, 413, 422, 429].includes(e.status) &&
+      e.code !== "idempotency_conflict"
+    )
+      releasePending(actor, key);
+    else window.dispatchEvent(new Event(changed));
+    throw e;
+  }
+}
+async function sendRequest<T>(
   path: string,
   options: RequestInit & { idempotencyKey?: string } = {},
 ): Promise<T> {
@@ -413,6 +500,7 @@ function normalizeAuth(raw: RawAuthResponse): AuthSession {
       permissions: raw.staff?.permissions ?? raw.user.permissions ?? [],
     },
   };
+  currentActor = session.actor.id;
   setSessionToken(session.access_token);
   return session;
 }
@@ -628,7 +716,7 @@ function normalizeHistoryOperation(operation: BackendOperation): HistoryItem {
 function normalizeOperationResult(
   operation: BackendOperation,
 ): OperationResult {
-  return {
+  const normalized = relayResult(operation, {
     operation_id: operation.operation_id ?? operation.id ?? "",
     operation_type: operation.operation_type ?? operation.type,
     status: normalizeOperationStatus(operation.status),
@@ -639,7 +727,10 @@ function normalizeOperationResult(
     stamps_after: operation.stamps_after,
     reward_ids: operation.reward_ids,
     audit_message: operation.audit_message,
-  };
+  });
+  const ack = acknowledgements.get(operation);
+  if (ack) acknowledgements.set(normalized, ack);
+  return normalized;
 }
 
 function normalizeStaffClient(client: BackendStaffClient): StaffClient {

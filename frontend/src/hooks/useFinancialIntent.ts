@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ApiError, createIdempotencyKey } from "../api/client";
 
-// Only the mounted form owns this intent. Never persist phone, QR or address data.
+// Only the mounted form owns the payload. The API persists the opaque key. Never persist phone, QR or address data.
 export function useFinancialIntent() {
   const intent = useRef<{
     body: string;

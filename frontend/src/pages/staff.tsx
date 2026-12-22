@@ -1,3 +1,5 @@
+import { acknowledgeOperation } from "../api/client";
+import { displayed, renderingResult } from "../diagnostics";
 import { useFinancialIntent, checkingText } from "../hooks/useFinancialIntent";
 import {
   createContext,
@@ -942,10 +944,17 @@ export function QuickOperationsPanel({
   const [redemptionLocationName, setRedemptionLocationName] = useState("");
   const [rewardId, setRewardId] = useState<string | null>(null);
   const [result, setResult] = useState<OperationResult | null>(null);
+  useEffect(() => {
+    if (result) {
+      displayed("balance", result);
+      acknowledgeOperation(result);
+    }
+  }, [result]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const complete = (operation: OperationResult) => {
+    renderingResult(operation);
     setResult(operation);
     onCompleted(operation);
   };
@@ -1202,6 +1211,12 @@ export function AccrualPanel({
   const [preview, setPreview] = useState<PurchasePreview | null>(null);
   const [previewLocationName, setPreviewLocationName] = useState("");
   const [result, setResult] = useState<OperationResult | null>(null);
+  useEffect(() => {
+    if (result) {
+      displayed("balance", result);
+      acknowledgeOperation(result);
+    }
+  }, [result]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1260,6 +1275,7 @@ export function AccrualPanel({
       const operation = await purchaseIntent.run(payload, (key) =>
         coffeeApi.confirmPurchase(payload, key),
       );
+      renderingResult(operation);
       setResult(operation);
       onCompleted?.(operation);
     } catch (reason) {

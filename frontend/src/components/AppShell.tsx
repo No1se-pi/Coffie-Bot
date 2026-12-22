@@ -1,3 +1,4 @@
+import { OperationRecovery } from "./OperationRecovery";
 import {
   NavLink,
   Navigate,
@@ -278,6 +279,9 @@ function AppShell() {
         </div>
       )}
       <div className="content">
+        {actor && !isDemo && (
+          <OperationRecovery key={actor.id} actor={actor.id} />
+        )}
         <Outlet />
       </div>
       {drawerOpen && (

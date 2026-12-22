@@ -118,6 +118,8 @@ def create_app(*, settings: Settings | None = None, database: Database | None = 
                 outcome="error" if code >= 400 else "ok",
             )
             structlog.contextvars.clear_contextvars()
+        if request.url.path.startswith("/api/") and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Request-ID"] = request_id
         return response
 

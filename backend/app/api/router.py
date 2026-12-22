@@ -22,6 +22,7 @@ from app.api.routes.loyalty_v2 import me_router as loyalty_v2_me_router
 from app.api.routes.me import router as me_router
 from app.api.routes.media import router as media_router
 from app.api.routes.menu_pricing_admin import router as menu_pricing_admin_router
+from app.api.routes.operation_results import router as operation_results_router
 from app.api.routes.orders import router as orders_router
 from app.api.routes.pricing import router as pricing_router
 from app.api.routes.public import router as public_router
@@ -36,6 +37,7 @@ from app.api.routes.venues import router as venues_router
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health_router)
 api_v1_router.include_router(diagnostics_router)
+api_v1_router.include_router(operation_results_router)
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(bulk_bonus_router)
 api_v1_router.include_router(customers_router)

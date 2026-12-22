@@ -52,7 +52,7 @@ class CustomerRepository(IdentityRepository):
             CustomerIdentity.subject == subject,
         )
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return cast(CustomerIdentity | None, await self._session.scalar(statement))
 
     async def list_identities(self, user_id: UUID) -> list[CustomerIdentity]:
@@ -67,7 +67,7 @@ class CustomerRepository(IdentityRepository):
     async def get_user(self, user_id: UUID, *, for_update: bool) -> User | None:
         statement = select(User).where(User.id == user_id)
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return cast(User | None, await self._session.scalar(statement))
 
     async def get_venue(self, venue_id: UUID) -> Venue | None:

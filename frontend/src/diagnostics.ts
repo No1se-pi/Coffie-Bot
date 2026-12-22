@@ -1,5 +1,5 @@
 // Never enqueue URLs, form values, error strings or credentials.
-export const build = "20261221.1";
+export const build = "20261222.1";
 type Flow =
   | "app"
   | "promotion"
@@ -66,11 +66,30 @@ const responses = new WeakMap<object, string>();
 export function parsed(value: unknown, id: string) {
   if (value && typeof value === "object") responses.set(value, id);
 }
+// Associate only an actual result render with the originating financial command.
+let rendering = "";
+export function relayResult<T extends object>(raw: object, value: T): T {
+  const id = responses.get(raw);
+  if (id) responses.set(value, id);
+  return value;
+}
+export function renderingResult(value: object) {
+  rendering = responses.get(value) ?? "";
+  const active = rendering;
+  setTimeout(() => {
+    if (rendering === active) rendering = "";
+  }, 1000);
+}
+export function renderFailure() {
+  observe("app", "react", rendering || code());
+  rendering = "";
+}
 export function displayed(flow: Flow, value: object) {
   const id = responses.get(value);
   if (id) {
     observe(flow, "rendered", id);
     responses.delete(value);
+    if (rendering === id) rendering = "";
   }
 }
 export function observe(flow: Flow, stage: Stage, id = code(), status = 0) {
@@ -191,6 +210,7 @@ export function installDiagnostics(token: () => string | null) {
   });
 }
 export function requestFlow(path: string): Flow {
+  if (path.includes("/staff/operations/")) return "balance";
   if (path.includes("promotions")) return "promotion";
   if (path.includes("receipts")) return "receipt";
   if (path.includes("accruals")) return "review";
